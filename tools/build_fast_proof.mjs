@@ -1,8 +1,7 @@
 import {readFile,writeFile} from 'node:fs/promises';
 import {webcrypto} from 'node:crypto';
 import {independentFastAudience,verifyIndependentFastOidcProof} from '../.mid/tools/ruc/independent_fast_oidc.mjs';
-// This file is installed at target tools/build_fast_proof.mjs. Import is resolved
-// dynamically below by deployment layout; the promoted module remains canonical.
+// Target layout places the exact promoted MID checkout in .mid/.
 
 const env=process.env;
 if(env.GITHUB_REPOSITORY!=='MeteoMartini/MID-Data'||env.GITHUB_REF!=='refs/heads/main'||env.GITHUB_EVENT_NAME!=='workflow_dispatch'||!/^[a-f0-9]{40}$/.test(env.GITHUB_SHA??'')||!/^[a-f0-9]{40}$/.test(env.MID_DECODER_SHA??''))throw Error('Independent Fast signer host');
