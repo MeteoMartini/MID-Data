@@ -164,6 +164,13 @@ jobs:
                    'manifestSha256':hashlib.sha256(open('snapshot/latest.json','rb').read()).hexdigest()}
           json.dump(archive,open('archive.json','w'))
           PY
+      - name: Prepare promoted MID science runtime for native Fast and archive recovery
+        if: inputs.lane == 'fast'
+        working-directory: .mid
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check -r tools/ruc/requirements-pages.txt
+          python3 -m eccodes selfcheck
       - name: Native Fast from promoted original MID science without application build
         if: inputs.lane == 'fast' && inputs.rollback_run_id == ''
         id: fast_science
@@ -172,8 +179,6 @@ jobs:
           set -euo pipefail
           test -f MID_INDEPENDENT_DATA_PLANE_CONTRACT.md
           test -f tools/ruc/independent_fast_oidc.mjs
-          python3 -m pip install --disable-pip-version-check -r tools/ruc/requirements-pages.txt
-          python3 -m eccodes selfcheck
           python3 tools/ruc/test_ruc_fast_run_selector.py
           python3 tools/ruc/test_ruc_fast_lane_producer.py
           python3 tools/ruc/test_ruc_fast_pointer_staging.py
