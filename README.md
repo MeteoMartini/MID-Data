@@ -2,12 +2,22 @@
 
 Public DWD data delivery for [MID](https://github.com/MeteoMartini/MID).
 This repository publishes data only. It never builds, merges, installs or
-publishes the weather application. There is no independent scheduler.
+publishes the weather application.
 
-The existing MID preprocessing schedule dispatches full data after a successful
-authenticated `prepare`, or delegates its native Fast intent in qualified
-independent mode. The bounded manual entry defaults to
-qualification without publication. No credentials or paid storage are added.
+`produce.yml` calculates native Full data using the exact promoted MID science
+checkout and dispatches the existing publisher. Its migrated Full/Fast time
+windows become active with `MID_DATA_PRODUCTION_ENABLED=true`. Manual production
+defaults to qualification without publication and requires the exact reviewed
+MID-Data commit. The publishing dispatch additionally checks that promoted MID
+authorizes that publisher SHA. Existing MID production triggers are retired
+after native real-data, scheduling and watchdog acceptance.
+
+Native Full receipts bind the MID-Data repository, original workflow, commit,
+run and attempt separately from the promoted MID scientific source. Publication
+authenticates the original successful prepare and both immutable artifact IDs
+before rechecking freshness, all object bytes, the unchanged Python codec and
+the shipped JavaScript decoder. Historical MID-produced artifacts keep their
+original identity and remain independently admissible for recovery.
 
 `ruc-schema-v1` is the delivery contract. `mid.dwd.ruc.grid.v2` and
 `pages-lossless-v1` retain their existing exact wire semantics. Software version,

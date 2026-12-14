@@ -12,6 +12,33 @@ import data_plane as plane
 
 
 class DataPlaneTests(unittest.TestCase):
+    def test_native_archive_repo_is_bounded_and_legacy_default_is_preserved(self):
+        import os
+        entry = {'sha256': 'c' * 64, 'archive': {
+            'id': 81, 'manifestSha256': 'c' * 64, 'digest': 'sha256:' + 'b' * 64,
+            'runId': 7, 'attempt': 1}}
+        actual = {'id': 81, 'digest': entry['archive']['digest'], 'expired': False,
+                  'expires_at': (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=6)).isoformat(),
+                  'workflow_run': {'id': 7}, 'name': 'mid-ruc-data-7-1'}
+        response = Mock()
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        response.read.return_value = json.dumps(actual).encode()
+        with patch.dict(os.environ, {'GITHUB_TOKEN': 'synthetic-only'}), patch.object(
+                plane.urllib.request, 'urlopen', return_value=response) as opened:
+            for repository in ('MeteoMartini/MID', 'MeteoMartini/MID-Data'):
+                entry['archive']['repository'] = repository
+                self.assertTrue(plane.archive_available(entry))
+                self.assertEqual(opened.call_args.args[0].full_url,
+                                 f'https://api.github.com/repos/{repository}/actions/artifacts/81')
+            del entry['archive']['repository']
+            self.assertTrue(plane.archive_available(entry))
+            self.assertIn('/MeteoMartini/MID/', opened.call_args.args[0].full_url)
+            opened.reset_mock()
+            entry['archive']['repository'] = 'untrusted/repository'
+            self.assertFalse(plane.archive_available(entry))
+            opened.assert_not_called()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

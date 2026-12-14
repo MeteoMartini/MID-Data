@@ -295,11 +295,13 @@ def archive_available(entry):
     """Authenticate rollback availability through original GitHub artifact ID/digest."""
     archive = entry.get('archive', {})
     artifact_id = archive.get('id')
+    repository = archive.get('repository', 'MeteoMartini/MID')
     if (type(artifact_id) is not int or artifact_id < 1
+            or repository not in ('MeteoMartini/MID', 'MeteoMartini/MID-Data')
             or archive.get('manifestSha256') != entry.get('sha256')
             or not re.fullmatch(r'sha256:[a-f0-9]{64}', str(archive.get('digest', '')))):
         return False
-    request = urllib.request.Request(f'https://api.github.com/repos/MeteoMartini/MID/actions/artifacts/{artifact_id}',
+    request = urllib.request.Request(f'https://api.github.com/repos/{repository}/actions/artifacts/{artifact_id}',
                 headers={'Authorization': 'Bearer '+os.environ['GITHUB_TOKEN'], 'Accept': 'application/vnd.github+json'})
     with urllib.request.urlopen(request, timeout=30) as response:
         actual = json.load(response)
