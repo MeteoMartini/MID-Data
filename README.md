@@ -59,3 +59,19 @@ records the actual decoder and reader blob identities. It does not substitute
 for scientific admission, full public byte readback, native device testing or
 the same-origin Worker cutover gate. The existing read-only verification
 workflow can reproduce this probe without publishing or recalculating data.
+
+
+Pages upload visibility is checked for at most 60 seconds before the first deployment.
+A local Node action uses the same scoped ArtifactService/ListArtifacts backend as
+the pinned deploy-pages client, binds the exact immutable upload ID/name/run/attempt
+and checks REST digest, size and original archive retention. Only missing metadata
+or bounded transient transport may wait; duplicate/wrong identities, denied access
+or malformed metadata fail closed. No upload, deployment retry or new permission
+is introduced. The existing decoder/publisher fence runs after this wait and before
+the single deployment. Original failed runs remain evidence.
+
+Candidate discovery may pass an unsuccessful newer deployment only to find an
+older successfully deployed original. The failed run is never adopted or
+replayed. Explicit rollback still requires the exact successful original; the
+complete archived Full/Fast pointer must match the live root before and after
+assembly, so changed or ambiguous public state remains blocked.

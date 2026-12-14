@@ -54,7 +54,7 @@ jobs:
         with:
           node-version: 22.23.5
           package-manager-cache: false
-      - run: node --test tools/test_verify_browser.mjs
+      - run: node --test tools/test_verify_browser.mjs tools/test_pages_artifact_readiness.mjs
       - run: python3 -m unittest discover -s tools -p 'test_*.py' -v
   data:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
@@ -270,6 +270,19 @@ jobs:
           p=json.load(open('publication.json'));p.update(bind_fast('site'))
           json.dump(p,open('publication.json','w'))
           PYCODE
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        id: pages_artifact
+        if: inputs.publish && (inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true')
+        with:
+          path: site
+          name: mid-data-pages-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 2
+      - name: Await exact uploaded Pages artifact in the deploy backend
+        if: inputs.publish && (inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true')
+        timeout-minutes: 2
+        uses: ./.github/actions/pages-artifact-readiness
+        with:
+          artifact-id: ${{ steps.pages_artifact.outputs.artifact_id }}
       - name: Fence data publication against promoted decoder changes
         if: inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true'
         env:
@@ -290,6 +303,7 @@ jobs:
             artifact.json
             publication.json
             decoder-fence.json
+            pages-artifact-visibility.json
             fast-native-manifest.json
             fast-source-grib-manifest.json
             fast-admission.json
@@ -297,12 +311,6 @@ jobs:
             rollback-selection.json
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        if: inputs.publish && (inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true')
-        with:
-          path: site
-          name: mid-data-pages-${{ github.run_id }}-${{ github.run_attempt }}
-          retention-days: 2
       - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         if: inputs.publish && (inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true')
         id: deploy
