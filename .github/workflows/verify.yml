@@ -44,7 +44,12 @@ jobs:
           job=next(j for j in jobs['jobs'] if j['name']=='data')
           assert job['status']=='completed'
           failures=[s for s in job['steps'] if s['conclusion'] in ('failure','cancelled','timed_out')]
-          assert not failures or (len(failures)==1 and failures[0]['name']=='Public pointer, immutable manifest and original byte readback' and failures[0]['conclusion']=='failure')
+          # Recovery is read-only and reruns the original public-byte AND browser
+          # gates. Never redeploy merely to retry a post-deployment observation.
+          readback_failures={'Public pointer, immutable manifest and original byte readback',
+                             'Prepare existing pinned Chromium and WebKit runtimes',
+                             'Shipped catalog reader, public CORS and old-client original bytes in real browsers'}
+          assert not failures or (len(failures)==1 and failures[0]['name'] in readback_failures and failures[0]['conclusion']=='failure')
           full=[s for s in job['steps'] if s['name']=='Full byte, lineage, freshness, Python codec and independent JS record admission' and s['conclusion']=='success']
           required=['Stage immutable snapshots and legacy-compatible atomic pointer',
                     'Fence data publication against promoted decoder changes',
