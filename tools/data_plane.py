@@ -94,8 +94,30 @@ def read_public(key, limit=MAX_JSON, *, fetcher=None, sleeper=time.sleep):
     return data
 
 
+def await_public_root(expected, *, fetch, sleeper=time.sleep):
+    target=expected.get('rootSha256')
+    predecessor=expected.get('previousRootSha256')
+    if not SHA.fullmatch(str(target)) or not SHA.fullmatch(str(predecessor)):
+        raise ValueError('invalid staged or previous root identity')
+    # Pages can briefly serve the exact pre-deployment root after GitHub reports
+    # deployment success. An unknown root must never count as propagation.
+    for delay in (0, 2, 4, 8, 16, 30, 30):
+        if delay:
+            sleeper(delay)
+        raw=fetch('latest.json')
+        actual=digest(raw)
+        if actual==target:
+            return raw
+        if actual!=predecessor:
+            raise ValueError('unexpected public deployment root')
+    raise ValueError('staged deployment root did not become visible')
+
+
 def verify_public(expected):
-    previous=previous_pointer()
+    if 'rootSha256' in expected or 'previousRootSha256' in expected:
+        previous=validate_pointer(await_public_root(expected, fetch=read_public))
+    else:
+        previous=previous_pointer()
     if not previous or digest(previous[1])!=expected['snapshotSha256']:
         raise ValueError('public deployment identity mismatch')
     pointer=json.loads(previous[0])
@@ -111,7 +133,7 @@ def verify_public(expected):
     from fast_plane import verify_public_fast
     fast=verify_public_fast(json.loads(previous[0]))
     if read_public('latest.json')!=previous[0]:raise ValueError('public pointer changed during readback')
-    return {**fast,'snapshotSha256':expected['snapshotSha256'],'objects':len(rows),
+    return {**fast,'snapshotSha256':expected['snapshotSha256'],'rootSha256':digest(previous[0]),'objects':len(rows),
             'verifiedPublicBytes':sum(r['bytes'] for r in rows),'deploymentRepeated':False}
 
 
@@ -122,6 +144,10 @@ def previous_pointer():
         if error.code == 404:
             return None
         raise
+    return validate_pointer(raw)
+
+
+def validate_pointer(raw):
     pointer = json.loads(raw)
     if pointer.get('dataContract') != CONTRACT:
         raise ValueError('unknown active data contract')
