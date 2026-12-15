@@ -1,0 +1,26 @@
+name: MID Data independent D2 authority (manual qualification only)
+# Future isolated caller; no schedule or production deployment.
+# Do not integrate before exact MID signer, Data owner approval, and static
+# publication compatibility qualify. Existing MID D2 schedule remains.
+on:
+  workflow_dispatch:
+    inputs:
+      expected_publisher_sha:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  authority:
+    name: D2 authority
+    if: github.repository == 'MeteoMartini/MID-Data' && github.ref == 'refs/heads/main' && inputs.expected_publisher_sha == github.sha
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+      id-token: write
+      attestations: write
+    uses: MeteoMartini/MID/.github/workflows/mid-d2-data-authority.yml@c41f9220328fdd982cc0a5b170076db80bbf7e1c
+    with:
+      expected_publisher_sha: ${{ inputs.expected_publisher_sha }}
