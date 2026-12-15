@@ -58,16 +58,42 @@ export function decideRecovery(runs, nowMs, staleMinutes = 42, cooldownMinutes =
   };
 }
 
+// Authenticated GitHub REST root inventory. Same canonical profile as the
+// application-side proof verifier; no generic repository/ref allowlist.
+export async function publisherProfileFromRestTree(tree){
+ if(tree?.truncated!==false||!Array.isArray(tree.tree)||tree.tree.length<1||tree.tree.length>128)throw Error('Publisher profile tree incomplete');
+ const names=new Set(),rows=[];
+ for(const item of tree.tree){
+  const name=item?.path,mode=item?.mode==='040000'?'40000':item?.mode,oid=item?.sha;
+  if(typeof name!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(name)||['.','..'].includes(name)||names.has(name)||
+     !['40000','100644','100755','120000','160000'].includes(mode)||typeof oid!=="string"||!(/^[a-f0-9]{40}$/.test(oid))||/^0+$/.test(oid)||
+     item.type!==({'40000':'tree','160000':'commit'}[mode]||'blob'))throw Error('Publisher profile root entry');
+  names.add(name);rows.push([mode,name,oid]);
+ }
+ for(const path of ['.github','tools'])if(!rows.some(r=>r[0]==='40000'&&r[1]===path))throw Error('Publisher profile missing production namespace');
+ const kept=rows.filter(([mode,name])=>{
+  if(name==='observer'){if(mode!=='40000')throw Error('Publisher observer namespace type');return false}
+  if(name==='README.md'){if(mode!=='100644')throw Error('Publisher README type');return false}
+  return true;
+ }).sort((a,b)=>a[1]<b[1]?-1:a[1]>b[1]?1:0);
+ const bytes=new TextEncoder().encode(JSON.stringify(['mid.data.publisher-profile.v1',kept]));
+ return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+}
+
 export function config(env) {
   if (!/^[a-f0-9]{40}$/.test(env.GITHUB_PUBLISHER_SHA || '')) {
     throw new Error('Exact reviewed MID-Data publisher SHA is missing');
   }
+  const profiles=env.GITHUB_PUBLISHER_PROFILES?JSON.parse(env.GITHUB_PUBLISHER_PROFILES):[];
+  if(!Array.isArray(profiles)||profiles.length>4||new Set(profiles).size!==profiles.length||
+     profiles.some(p=>typeof p!=="string"||!(/^[a-f0-9]{64}$/.test(p))))throw Error('Publisher profile authority malformed');
   return {
     owner: 'MeteoMartini',
     repo: 'MID-Data',
     workflow: 'produce.yml',
     ref: 'main',
     publisherSha: env.GITHUB_PUBLISHER_SHA,
+    publisherProfiles: profiles,
     triggerSource: env.TRIGGER_SOURCE === 'github-watchdog' ? 'github-watchdog' : 'cloudflare-watchdog',
     staleMinutes: positiveInt(env.STALE_MINUTES, 42),
     cooldownMinutes: positiveInt(env.DISPATCH_COOLDOWN_MINUTES, 18)
@@ -88,6 +114,7 @@ function githubHeaders(env) {
 async function githubRequest(env, url, init = {}) {
   const response = await fetch(url, {
     ...init,
+    redirect: 'error',
     headers: {
       ...githubHeaders(env),
       ...(init.headers || {})
@@ -110,23 +137,32 @@ export async function checkAndRecover(env, nowMs = Date.now()) {
   if (!Array.isArray(payload?.workflow_runs)) throw new Error('Invalid RUC run list');
   const root = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}`;
   const current = await githubRequest(env, `${root}/branches/main`);
-  if (current.protected !== true || current.commit?.sha !== cfg.publisherSha) {
-    throw new Error('MID-Data publisher drift; watchdog recovery held');
+  const effectiveSha=current.commit?.sha;
+  if (current.protected !== true || !/^[a-f0-9]{40}$/.test(effectiveSha??''))throw Error('MID-Data publisher drift; watchdog recovery held');
+  if(effectiveSha!==cfg.publisherSha){
+    if(!cfg.publisherProfiles.length)throw Error('MID-Data publisher drift; watchdog recovery held');
+    const commit=await githubRequest(env,`${root}/git/commits/${effectiveSha}`);
+    const treeSha=commit?.tree?.sha;
+    if(commit?.sha!==effectiveSha||!(/^[a-f0-9]{40}$/.test(treeSha??'')))throw Error('MID-Data publisher commit identity');
+    const tree=await githubRequest(env,`${root}/git/trees/${treeSha}`);
+    if(tree.sha!==treeSha||!cfg.publisherProfiles.includes(await publisherProfileFromRestTree(tree)))throw Error('MID-Data publisher profile drift; watchdog recovery held');
   }
   const runs = await discardStaleUnstartedRuns(payload.workflow_runs, nowMs, cfg.staleMinutes, id=>githubRequest(env, `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/actions/runs/${id}/jobs?filter=latest&per_page=1`));
   const decisions = [];
   for (const lane of ['full', 'fast']) {
-    const original = runs.filter(run => run.head_sha === cfg.publisherSha
+    const original = runs.filter(run => run.head_sha === effectiveSha
       && run.head_branch === 'main' && run.path === '.github/workflows/produce.yml'
       && run.head_repository?.full_name === 'MeteoMartini/MID-Data'
       && run.display_title === `MID native RUC ${lane}`);
     const decision = decideRecovery(original, nowMs, cfg.staleMinutes, cfg.cooldownMinutes);
     if (decision.action === 'dispatch') {
+      const latest=await githubRequest(env,`${root}/branches/main`);
+      if(latest.protected!==true||latest.commit?.sha!==effectiveSha)throw Error('MID-Data publisher drift before dispatch');
       await githubRequest(env, `${root}/actions/workflows/${workflow}/dispatches`, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ref: cfg.ref, inputs: {
-          expected_publisher_sha: cfg.publisherSha, lane, force: 'false',
+          expected_publisher_sha: effectiveSha, lane, force: 'false',
           publish: 'true', trigger_source: cfg.triggerSource
         }})
       });

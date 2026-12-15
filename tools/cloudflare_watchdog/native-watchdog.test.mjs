@@ -73,3 +73,35 @@ test('missing reviewed publisher cannot authorize a recovery target', () => {
   assert.equal(fixed.repo, 'MID-Data');
   assert.equal(fixed.workflow, 'produce.yml');
 });
+
+test('reviewed production profile permits observer-only Data SHA drift; unknown profile or changed ref stays HOLD',async()=>{
+ const {publisherProfileFromRestTree}=await import('./src/index.js');
+ const next='b'.repeat(40),treeSha='c'.repeat(40),root={
+  sha:treeSha,truncated:false,tree:[
+   {path:'.github',mode:'040000',type:'tree',sha:'d'.repeat(40)},
+   {path:'tools',mode:'040000',type:'tree',sha:'e'.repeat(40)},
+   {path:'observer',mode:'040000',type:'tree',sha:'f'.repeat(40)},
+   {path:'README.md',mode:'100644',type:'blob',sha:'1'.repeat(40)}
+  ]};
+ const profile=await publisherProfileFromRestTree(root);
+ assert.equal(profile,await publisherProfileFromRestTree({...root,tree:root.tree.map(v=>v.path==='observer'?{...v,sha:'2'.repeat(40)}:v)}));
+ assert.notEqual(profile,await publisherProfileFromRestTree({...root,tree:root.tree.map(v=>v.path==='tools'?{...v,sha:'2'.repeat(40)}:v)}));
+ const invoke=async({allowed=[profile],drift=false}={})=>{
+  const original=globalThis.fetch,calls=[];let branchReads=0;
+  globalThis.fetch=async(url,options)=>{
+   calls.push({url,options});assert.equal(options.redirect,'error');
+   if(url.endsWith('/branches/main'))return Response.json({protected:true,commit:{sha:drift&&++branchReads>1?'9'.repeat(40):next}});
+   if(url.endsWith('/git/commits/'+next))return Response.json({sha:next,tree:{sha:treeSha}});
+   if(url.endsWith('/git/trees/'+treeSha))return Response.json(root);
+   if(url.endsWith('/dispatches'))return new Response(null,{status:204});
+   return Response.json({workflow_runs:[run('fast',5,{head_sha:next})]});
+  };
+  try{const decisions=await checkAndRecover({...env,GITHUB_PUBLISHER_PROFILES:JSON.stringify(allowed)},now);return{decisions,calls}}finally{globalThis.fetch=original}
+ };
+ const result=await invoke();
+ const posted=result.calls.filter(c=>c.options.method==='POST');
+ assert.equal(posted.length,1);assert.equal(JSON.parse(posted[0].options.body).inputs.expected_publisher_sha,next);
+ await assert.rejects(invoke({allowed:['0'.repeat(64)]}),/profile drift/);
+ await assert.rejects(invoke({drift:true}),/drift before dispatch/);
+ await assert.rejects(publisherProfileFromRestTree({...root,tree:root.tree.map(v=>v.path==='observer'?{...v,mode:'120000',type:'blob'}:v)}),/observer namespace type/);
+});

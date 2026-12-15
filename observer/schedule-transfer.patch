@@ -1,0 +1,22 @@
+--- a/.github/workflows/mid-ruc-availability-observer.yml
++++ b/.github/workflows/mid-ruc-availability-observer.yml
+@@ -3,6 +3,8 @@
+   # First qualify the actual protected Data source by manual dispatch.
+   # Transfer the existing MID cron only after verified replacement coverage.
+   workflow_dispatch:
++  schedule:
++    - cron: '3,18,33,48 * * * *'
+ permissions:
+   contents: read
+ concurrency:
+--- a/.github/workflows/mid-ruc-observer-evidence-archive.yml
++++ b/.github/workflows/mid-ruc-observer-evidence-archive.yml
+@@ -2,6 +2,8 @@
+ on:
+   # No second schedule. The old MID archive remains authoritative during qualification.
+   workflow_dispatch:
++  schedule:
++    - cron: '27 5 * * *'
+ permissions:
+   contents: read
+   actions: read

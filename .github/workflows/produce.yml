@@ -193,7 +193,29 @@ jobs:
           gh api repos/MeteoMartini/MID-Data/branches/main | jq -e --arg sha "$GITHUB_SHA" '.protected == true and .commit.sha == $sha' >/dev/null
           stable="$(gh api repos/MeteoMartini/MID/branches/mid-stable --jq 'select(.protected == true) | .commit.sha')"
           [[ "$stable" =~ ^[a-f0-9]{40}$ ]]
-          gh api "repos/MeteoMartini/MID/contents/contracts/ruc-data-publisher.json?ref=$stable" --jq .content | base64 --decode | jq -e --arg sha "$GITHUB_SHA" '.activationQualified == true and .repository == "MeteoMartini/MID-Data" and .publisherSha == $sha' >/dev/null
+          authority="$(gh api "repos/MeteoMartini/MID/contents/contracts/ruc-data-publisher.json?ref=$stable" --jq .content | base64 --decode)"
+          jq -e '.activationQualified == true and .repository == "MeteoMartini/MID-Data" and (.publisherSha|test("^[a-f0-9]{40}$"))' <<<"$authority" >/dev/null
+          if ! jq -e --arg sha "$GITHUB_SHA" '.publisherSha==$sha' <<<"$authority" >/dev/null; then
+            # Authenticate this exact caller's GitHub root, not a mutable README/observer branch.
+            commit="$(gh api "repos/MeteoMartini/MID-Data/git/commits/$GITHUB_SHA")"
+            tree_sha="$(jq -er --arg sha "$GITHUB_SHA" 'select(.sha==$sha)|.tree.sha|select(test("^[a-f0-9]{40}$"))' <<<"$commit")"
+            tree="$(gh api "repos/MeteoMartini/MID-Data/git/trees/$tree_sha")"
+            profile="$(jq -cej --arg tree "$tree_sha" '
+              select(.sha==$tree and .truncated==false and (.tree|type=="array" and length>0 and length<=128))
+              | .tree
+              | select((map(.path)|unique|length)==length)
+              | select(all(.[]; (.path|test("^[A-Za-z0-9._-]{1,128}$")) and .path!="." and .path!=".." and
+                 (.sha|test("^[a-f0-9]{40}$") and (test("^0+$")|not)) and
+                 ((.mode=="040000" and .type=="tree") or (.mode=="160000" and .type=="commit") or
+                  ((.mode=="100644" or .mode=="100755" or .mode=="120000") and .type=="blob"))))
+              | select(any(.[]; .path==".github" and .mode=="040000") and any(.[]; .path=="tools" and .mode=="040000"))
+              | select(all(.[]; (.path!="observer" or .mode=="040000") and (.path!="README.md" or .mode=="100644")))
+              | map(select(.path!="observer" and .path!="README.md") | [(.mode|if .=="040000" then "40000" else . end),.path,.sha])
+              | sort_by(.[1]) | ["mid.data.publisher-profile.v1",.]' <<<"$tree" | sha256sum | cut -d" " -f1)"
+            jq -e --arg profile "$profile" '.publisherProfiles|type=="array" and length>0 and length<=4 and
+              (unique|length)==length and all(.[];type=="string" and test("^[a-f0-9]{64}$")) and index($profile)!=null' <<<"$authority" >/dev/null
+          fi
+          gh api repos/MeteoMartini/MID-Data/branches/main | jq -e --arg sha "$GITHUB_SHA" '.protected==true and .commit.sha==$sha' >/dev/null
           args=(-f "expected_publisher_sha=$GITHUB_SHA" -f "lane=$LANE" -f publish=true)
           if [ "$LANE" = full ]; then
             args+=(-f "producer_run_id=$GITHUB_RUN_ID" -f producer_repository=MeteoMartini/MID-Data)

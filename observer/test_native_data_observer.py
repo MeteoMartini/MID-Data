@@ -13,7 +13,7 @@ from ruc_observer_artifact_bundle import read_artifact
 from test_ruc_observer_artifact_bundle import artifact
 from test_ruc_github_observer_collect import Reader, run, artifact as gh_artifact, zipped, CUTOFF
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = 'mid-ruc-availability-observer.yml'
 REF = 'MeteoMartini/MID-Data/.github/workflows/' + WORKFLOW + '@refs/heads/main'
 
@@ -91,7 +91,7 @@ class NativeTests(unittest.TestCase):
                  GITHUB_REPOSITORY='MeteoMartini/MID-Data',GITHUB_REF='refs/heads/main',
                  GITHUB_REF_PROTECTED='true',GITHUB_EVENT_NAME='workflow_dispatch',
                  GITHUB_OUTPUT=str(output))
-        cmd=['bash',str(ROOT/'tools/observer/qualify_data_observer.sh'),WORKFLOW]
+        cmd=['bash',str(ROOT/'observer/qualify_data_observer.sh'),WORKFLOW]
         def call(changes):
             output.write_text('')
             p=subprocess.run(cmd,cwd=repo,env=env|changes,capture_output=True,text=True)

@@ -23,7 +23,7 @@ jobs:
         id: lineage
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash tools/observer/qualify_data_observer.sh mid-ruc-availability-observer.yml
+        run: bash observer/qualify_data_observer.sh mid-ruc-availability-observer.yml
       - name: Prepare Python 3.12
         if: steps.lineage.outputs.ready == 'true'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -31,14 +31,14 @@ jobs:
           python-version: '3.12'
       - name: Original read-only observer regression and issuer checks
         if: steps.lineage.outputs.ready == 'true'
-        run: python -m unittest discover -s tools/observer -p 'test_*.py'
+        run: python -m unittest discover -s observer -p 'test_*.py'
       - name: DWD directory availability without downloading GRIB data
         if: steps.lineage.outputs.ready == 'true'
-        run: python tools/observer/dwd_availability_observer.py --runs 2 --output "dwd-observation-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.jsonl"
+        run: python observer/dwd_availability_observer.py --runs 2 --output "dwd-observation-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.jsonl"
       - name: Observe authoritative public Data Pages and MID Worker separately
         if: steps.lineage.outputs.ready == 'true'
         run: |
-          python tools/observer/ruc_e2e_readback.py \
+          python observer/ruc_e2e_readback.py \
             --pages-base 'https://meteomartini.github.io/MID-Data/' \
             --worker-url 'https://www.midwx.app/api/mid-worker' \
             --output "ruc-e2e-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
@@ -50,7 +50,7 @@ jobs:
           MAIN_SHA: ${{ steps.lineage.outputs.main_sha }}
           WORKFLOW_SHA: ${{ steps.lineage.outputs.workflow_sha }}
         run: |
-          python3 tools/observer/ruc_observer_execution_status.py \
+          python3 observer/ruc_observer_execution_status.py \
             --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
             --lineage-ready "$LINEAGE_READY" --checkout-sha "$CHECKOUT_SHA" \
             --main-sha "$MAIN_SHA" --workflow-sha "$WORKFLOW_SHA" \

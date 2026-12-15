@@ -22,16 +22,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         id: lineage
-        run: bash tools/observer/qualify_data_observer.sh mid-ruc-observer-evidence-archive.yml
+        run: bash observer/qualify_data_observer.sh mid-ruc-observer-evidence-archive.yml
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - name: Original archive adversarial tests
         run: |
-          python tools/observer/test_ruc_observer_artifact_bundle.py
-          python tools/observer/test_ruc_github_observer_collect.py
-          python tools/observer/test_ruc_p1p5_censor_audit.py
-          python tools/observer/test_native_data_observer.py
+          python observer/test_ruc_observer_artifact_bundle.py
+          python observer/test_ruc_github_observer_collect.py
+          python observer/test_ruc_p1p5_censor_audit.py
+          python observer/test_native_data_observer.py
       - name: Authenticate native MID-Data original observation artifacts
         id: collect
         env:
@@ -40,13 +40,13 @@ jobs:
           set -euo pipefail
           cutoff="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           echo "cutoff=$cutoff" >> "$GITHUB_OUTPUT"
-          python tools/observer/ruc_github_observer_collect.py --cutoff-utc "$cutoff" --output-dir .ruc-observer-evidence
+          python observer/ruc_github_observer_collect.py --cutoff-utc "$cutoff" --output-dir .ruc-observer-evidence
       - name: Compute interval-censored observations (never production SLO)
         env:
           CUTOFF: ${{ steps.collect.outputs.cutoff }}
         run: |
           set -euo pipefail
-          python tools/observer/ruc_p1p5_censor_audit.py \
+          python observer/ruc_p1p5_censor_audit.py \
             --directory .ruc-observer-evidence/directory.jsonl \
             --readbacks .ruc-observer-evidence/readbacks.jsonl \
             --ending-at-utc "$CUTOFF" --output .ruc-observer-evidence/censored-168h.json
