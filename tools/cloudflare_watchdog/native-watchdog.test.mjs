@@ -105,3 +105,35 @@ test('reviewed production profile permits observer-only Data SHA drift; unknown 
  await assert.rejects(invoke({drift:true}),/drift before dispatch/);
  await assert.rejects(publisherProfileFromRestTree({...root,tree:root.tree.map(v=>v.path==='observer'?{...v,mode:'120000',type:'blob'}:v)}),/observer namespace type/);
 });
+
+test('dynamic recovery requires promoted immutable signer, exact owner marker and original GitHub check',async()=>{
+ const {publisherProfileFromRestTree}=await import('./src/index.js');
+ const next='b'.repeat(40),treeSha='c'.repeat(40),head='d'.repeat(40),stable='e'.repeat(40),signer='26b6dfea910474bbbdb5c2503617700e224a9bd8',id=1495237160;
+ const tree={sha:treeSha,truncated:false,tree:[{path:'.github',mode:'040000',type:'tree',sha:'1'.repeat(40)},{path:'tools',mode:'040000',type:'tree',sha:'2'.repeat(40)}]};
+ const profile=await publisherProfileFromRestTree(tree),dataRoot='https://api.github.com/repos/MeteoMartini/MID-Data';
+ async function invoke({approved=true,promoted=true,foreignCheck=false}={}){
+  const calls=[],orig=globalThis.fetch;
+  globalThis.fetch=async(url,options)=>{
+   calls.push({url,options});
+   if(url.includes('/repos/MeteoMartini/MID/branches/mid-stable'))return Response.json({protected:true,commit:{sha:stable}});
+   if(url.includes('/repos/MeteoMartini/MID/contents/contracts/'))return Response.json({content:Buffer.from(JSON.stringify({repository:'MeteoMartini/MID-Data',activationQualified:true,publisherAuthoritySignerSha:promoted?signer:'z'})).toString('base64')});
+   if(url.endsWith('/branches/main'))return Response.json({name:'main',protected:true,commit:{sha:next}});
+   if(url.endsWith('/git/commits/'+next))return Response.json({sha:next,tree:{sha:treeSha}});
+   if(url.endsWith('/git/commits/'+head))return Response.json({sha:head,tree:{sha:treeSha}});
+   if(url.endsWith('/git/trees/'+treeSha))return Response.json(tree);
+   const pr={number:13,merged_at:'2026-12-14T19:00:00Z',merged:true,state:'closed',merge_commit_sha:next,base:{ref:'main',repo:{id}},head:{sha:head,repo:{id}}};
+   if(url.includes('/commits/'+next+'/pulls?'))return Response.json([pr]);
+   if(url.endsWith('/pulls/13'))return Response.json(pr);
+   if(url.includes('/issues/13/comments?'))return Response.json(approved?[{id:123,user:{id:75040651,type:'User'},author_association:'OWNER',created_at:'2026-12-14T19:01:00Z',updated_at:'2026-12-14T19:01:00Z',body:['MID_DATA_PUBLISHER_AUTHORITY_V1',next,treeSha,profile].join(' ')}]:[]);
+   if(url.includes('/actions/runs?event=pull_request'))return Response.json({total_count:1,workflow_runs:[{id:456,run_attempt:1,path:'.github/workflows/publish.yml',event:'pull_request',head_sha:head,head_repository:{id},status:'completed',conclusion:'success'}]});
+   if(url.includes('/actions/runs/456/attempts/1/jobs'))return Response.json({total_count:1,jobs:[{id:789,name:'tests',head_sha:head,run_id:456,run_attempt:1,status:'completed',conclusion:'success',steps:[{name:'Native read-only observer qualification',conclusion:'success'}]}]});
+   if(url.includes('/commits/'+head+'/check-runs?'))return Response.json({total_count:1,check_runs:[{id:789,name:'tests',head_sha:head,app:{id:foreignCheck?1:15368},status:'completed',conclusion:'success',details_url:'https://github.com/MeteoMartini/MID-Data/actions/runs/456/job/789'}]});
+   if(url.endsWith('/dispatches'))return new Response(null,{status:204});
+   assert.ok(url.startsWith(dataRoot));return Response.json({workflow_runs:[run('fast',5,{head_sha:next})]});
+  };
+  try{const decisions=await checkAndRecover({...env,GITHUB_PUBLISHER_PROFILES:JSON.stringify(['0'.repeat(64)]),GITHUB_PUBLISHER_AUTHORITY_SIGNER_SHA:signer},now);return{decisions,calls}}finally{globalThis.fetch=orig}
+ }
+ const x=await invoke();assert.equal(x.decisions[0].dispatched,true);assert.equal(x.calls.filter(c=>c.options.method==='POST').length,1);assert.equal(JSON.parse(x.calls.find(c=>c.options.method==='POST').options.body).inputs.expected_publisher_sha,next);
+ for(const options of [{approved:false},{promoted:false},{foreignCheck:true}])await assert.rejects(invoke(options),/not independently approved|not promoted/);
+ assert.throws(()=>config({...env,GITHUB_PUBLISHER_AUTHORITY_SIGNER_SHA:'d'.repeat(40)}),/signer not qualified/);
+});

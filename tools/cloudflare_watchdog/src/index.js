@@ -1,3 +1,4 @@
+import {inspectPublisherApproval} from './publisher-authority.js';
 const ACTIVE_STATUSES = new Set(['queued', 'in_progress', 'waiting', 'pending', 'requested']);
 const FAILED_CONCLUSIONS = new Set(['failure', 'cancelled', 'timed_out', 'action_required', 'startup_failure']);
 
@@ -87,6 +88,8 @@ export function config(env) {
   const profiles=env.GITHUB_PUBLISHER_PROFILES?JSON.parse(env.GITHUB_PUBLISHER_PROFILES):[];
   if(!Array.isArray(profiles)||profiles.length>4||new Set(profiles).size!==profiles.length||
      profiles.some(p=>typeof p!=="string"||!(/^[a-f0-9]{64}$/.test(p))))throw Error('Publisher profile authority malformed');
+  const signer=env.GITHUB_PUBLISHER_AUTHORITY_SIGNER_SHA||'';
+  if(signer&&signer!=='26b6dfea910474bbbdb5c2503617700e224a9bd8')throw Error('Publisher authority signer not qualified');
   return {
     owner: 'MeteoMartini',
     repo: 'MID-Data',
@@ -94,6 +97,7 @@ export function config(env) {
     ref: 'main',
     publisherSha: env.GITHUB_PUBLISHER_SHA,
     publisherProfiles: profiles,
+    publisherAuthoritySignerSha: signer,
     triggerSource: env.TRIGGER_SOURCE === 'github-watchdog' ? 'github-watchdog' : 'cloudflare-watchdog',
     staleMinutes: positiveInt(env.STALE_MINUTES, 42),
     cooldownMinutes: positiveInt(env.DISPATCH_COOLDOWN_MINUTES, 18)
@@ -139,16 +143,23 @@ export async function checkAndRecover(env, nowMs = Date.now()) {
   const current = await githubRequest(env, `${root}/branches/main`);
   const effectiveSha=current.commit?.sha;
   if (current.protected !== true || !/^[a-f0-9]{40}$/.test(effectiveSha??''))throw Error('MID-Data publisher drift; watchdog recovery held');
+  let dynamicProfile=null;
   if(effectiveSha!==cfg.publisherSha){
-    if(!cfg.publisherProfiles.length)throw Error('MID-Data publisher drift; watchdog recovery held');
+    if(!cfg.publisherProfiles.length&&!cfg.publisherAuthoritySignerSha)throw Error('MID-Data publisher drift; watchdog recovery held');
     const commit=await githubRequest(env,`${root}/git/commits/${effectiveSha}`);
     const treeSha=commit?.tree?.sha;
     if(commit?.sha!==effectiveSha||!(/^[a-f0-9]{40}$/.test(treeSha??'')))throw Error('MID-Data publisher commit identity');
     const tree=await githubRequest(env,`${root}/git/trees/${treeSha}`);
-    if(tree.sha!==treeSha||!cfg.publisherProfiles.includes(await publisherProfileFromRestTree(tree)))throw Error('MID-Data publisher profile drift; watchdog recovery held');
+    if(tree.sha!==treeSha)throw Error('MID-Data publisher tree drift');
+    const profile=await publisherProfileFromRestTree(tree);
+    if(!cfg.publisherProfiles.includes(profile)){
+      if(!cfg.publisherAuthoritySignerSha)throw Error('MID-Data publisher profile drift; watchdog recovery held');
+      dynamicProfile=profile;
+    }
   }
   const runs = await discardStaleUnstartedRuns(payload.workflow_runs, nowMs, cfg.staleMinutes, id=>githubRequest(env, `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/actions/runs/${id}/jobs?filter=latest&per_page=1`));
   const decisions = [];
+  let dynamicApproved=false;
   for (const lane of ['full', 'fast']) {
     const original = runs.filter(run => run.head_sha === effectiveSha
       && run.head_branch === 'main' && run.path === '.github/workflows/produce.yml'
@@ -156,6 +167,24 @@ export async function checkAndRecover(env, nowMs = Date.now()) {
       && run.display_title === `MID native RUC ${lane}`);
     const decision = decideRecovery(original, nowMs, cfg.staleMinutes, cfg.cooldownMinutes);
     if (decision.action === 'dispatch') {
+      if(dynamicProfile&&!dynamicApproved){
+        // Public metadata only; existing token is not broadened. No anonymous
+        // fallback for writes; if GitHub denies reads, fail closed before POST.
+        const publicGet=async path=>{
+          const u=new URL(path,'https://api.github.com');
+          if(u.origin!=='https://api.github.com'||(!u.pathname.startsWith('/repos/MeteoMartini/MID-Data/')&&!u.pathname.startsWith('/repos/MeteoMartini/MID/')))throw Error('Publisher authority API boundary');
+          const r=await fetch(u.toString(),{redirect:'error',signal:AbortSignal.timeout(15000),headers:{Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'MID-RUC-Authority-Readback'}});
+          if(!r.ok)throw Error('Publisher authority public readback HTTP '+r.status);return r.json();
+        };
+        const stable=await publicGet('/repos/MeteoMartini/MID/branches/mid-stable');
+        if(stable.protected!==true||!/^[a-f0-9]{40}$/.test(stable.commit?.sha??''))throw Error('Publisher authority protected app Stable');
+        const raw=await publicGet('/repos/MeteoMartini/MID/contents/contracts/ruc-data-publisher.json?ref='+stable.commit.sha);
+        const authority=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(raw.content.replace(/\s/g,'')),c=>c.charCodeAt(0))));
+        if(authority.repository!=='MeteoMartini/MID-Data'||authority.activationQualified!==true||authority.publisherAuthoritySignerSha!==cfg.publisherAuthoritySignerSha)throw Error('Publisher authority not promoted');
+        const accepted=await inspectPublisherApproval({get:publicGet,sha:effectiveSha,profileForTree:publisherProfileFromRestTree});
+        if(accepted.profileSha256!==dynamicProfile)throw Error('Publisher authority profile drift before recovery');
+        dynamicApproved=true;
+      }
       const latest=await githubRequest(env,`${root}/branches/main`);
       if(latest.protected!==true||latest.commit?.sha!==effectiveSha)throw Error('MID-Data publisher drift before dispatch');
       await githubRequest(env, `${root}/actions/workflows/${workflow}/dispatches`, {
