@@ -1,0 +1,83 @@
+name: MID-Data native original observer archive (read-only)
+on:
+  # No second schedule. The old MID archive remains authoritative during qualification.
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: mid-ruc-observer-evidence-archive
+  cancel-in-progress: false
+jobs:
+  archive:
+    if: github.repository == 'MeteoMartini/MID-Data' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify native protected Data archive source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        id: lineage
+        run: bash tools/observer/qualify_data_observer.sh mid-ruc-observer-evidence-archive.yml
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Original archive adversarial tests
+        run: |
+          python tools/observer/test_ruc_observer_artifact_bundle.py
+          python tools/observer/test_ruc_github_observer_collect.py
+          python tools/observer/test_ruc_p1p5_censor_audit.py
+          python tools/observer/test_native_data_observer.py
+      - name: Authenticate native MID-Data original observation artifacts
+        id: collect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cutoff="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "cutoff=$cutoff" >> "$GITHUB_OUTPUT"
+          python tools/observer/ruc_github_observer_collect.py --cutoff-utc "$cutoff" --output-dir .ruc-observer-evidence
+      - name: Compute interval-censored observations (never production SLO)
+        env:
+          CUTOFF: ${{ steps.collect.outputs.cutoff }}
+        run: |
+          set -euo pipefail
+          python tools/observer/ruc_p1p5_censor_audit.py \
+            --directory .ruc-observer-evidence/directory.jsonl \
+            --readbacks .ruc-observer-evidence/readbacks.jsonl \
+            --ending-at-utc "$CUTOFF" --output .ruc-observer-evidence/censored-168h.json
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          p=Path('.ruc-observer-evidence')
+          runs=json.loads((p/'provenance.json').read_text())
+          report=json.loads((p/'censored-168h.json').read_text())
+          assert runs['repository']=='MeteoMartini/MID-Data'
+          assert runs['githubRunInventoryComplete'] is True
+          assert runs['productionSloAuthorized'] is False
+          assert report['classification']['sixtyMinuteProductionP95Authorized'] is False
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
+              out.write('Native Data original observer records (not production SLO)\n')
+              out.write(f"- Original run attempts: {runs['expectedGitHubRunAttempts']}\n")
+              out.write(f"- Missing ZIPs: {runs['missingGitHubRunAttemptArtifacts']}\n")
+              out.write(f"- Directory samples: {runs['directorySamples']}\n")
+              out.write(f"- Public readbacks: {runs['publicReadbacks']}\n")
+          PY
+      - name: Archive native provenance and reports (never rewrite historical MID records)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mid-data-original-observer-168h-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .ruc-observer-evidence/github-run-manifest.json
+            .ruc-observer-evidence/provenance.json
+            .ruc-observer-evidence/directory.jsonl
+            .ruc-observer-evidence/readbacks.jsonl
+            .ruc-observer-evidence/censored-168h.json
+          retention-days: 14
+          include-hidden-files: true
+          if-no-files-found: error

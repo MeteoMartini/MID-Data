@@ -46,7 +46,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: mid-data-pages
+  # A pull request runs tests only; never queue its read-only CI behind a publication.
+  group: ${{ github.event_name == 'pull_request' && format('mid-data-pr-{0}', github.event.pull_request.number) || 'mid-data-pages' }}
   queue: max
   cancel-in-progress: false
 jobs:
@@ -62,6 +63,9 @@ jobs:
           package-manager-cache: false
       - run: node --test tools/test_verify_browser.mjs tools/test_pages_artifact_readiness.mjs tools/cloudflare_watchdog/*.test.mjs
       - run: python3 -m unittest discover -s tools -p 'test_*.py' -v
+      - name: Native read-only observer qualification
+        if: github.event_name == 'pull_request'
+        run: python3 -m unittest discover -s tools/observer -p 'test_*.py' -v
   data:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: tests
