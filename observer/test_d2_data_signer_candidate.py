@@ -23,5 +23,22 @@ class D2CallerTests(unittest.TestCase):
         self.assertNotIn('deploy-pages',w)
         self.assertNotIn('actions: write',w)
 
+    def test_existing_full_consumer_uses_exact_promoted_policy_and_no_new_schedule(self):
+        root=Path(__file__).resolve().parents[1]
+        w=(root/'.github/workflows/produce.yml').read_text()
+        self.assertEqual(re.findall(r"    - cron: '([^']+)'",w),['11 * * * *','41 * * * *','13,43 * * * *','28,58 * * * *'])
+        prepare=w.split('  prepare:\n',1)[1].split('  fast:\n',1)[0].split('  publish:\n',1)[0]
+        self.assertIn('d2_authority_consumer.py select --science-sha "$MID_EXPECTED_SIGNER_SHA" --selection ../d2-selected.json',prepare)
+        self.assertIn('d2_authority_consumer.py attach --science-sha "$MID_EXPECTED_SIGNER_SHA" --selection ../d2-selected.json',prepare)
+        self.assertIn('repository: ${{ steps.native_d2_approval.outputs.repository }}',prepare)
+        self.assertIn('artifact-ids: ${{ steps.native_d2_approval.outputs.artifact_id }}',prepare)
+        self.assertIn('run-id: ${{ steps.native_d2_approval.outputs.run_id }}',prepare)
+        self.assertIn('digest-mismatch: error',prepare)
+        self.assertIn('d2-selected.json',prepare);self.assertIn('d2-native-pages-admission.json',prepare)
+        self.assertNotIn('MID_EXPECTED_SIGNER_SHA: ${{ steps.native_d2_approval.outputs.source_sha }}',prepare)
+        self.assertNotIn('select_protected_d2_approval.py --source-sha',prepare)
+        self.assertNotIn('augment_compressed_native_d2.py --snapshot',prepare)
+        self.assertNotIn('attestations: write',prepare)
+
 if __name__=='__main__':
     unittest.main()
