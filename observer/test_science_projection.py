@@ -166,7 +166,8 @@ class ProtectedSourceTests(unittest.TestCase):
         self.assertEqual(first["protectedStableObservation"]["relationship"], "exact")
         self.state["stable"] = CANDIDATE
         second = self.observe()
-        self.assertEqual(second["protectedStableObservation"]["relationship"], "promoted-ancestor")
+        self.assertEqual(second["protectedStableObservation"]["relationship"], "ancestor-of-protected-stable")
+        self.assertFalse(second["protectedStableObservation"]["historicalPromotionProven"])
         self.assertEqual(second["scienceProjectionSha256"], first["scienceProjectionSha256"])
         self.assertFalse(second["scienceAuthorityActivated"])
         self.assertFalse(second["compatibilityAuthorized"])

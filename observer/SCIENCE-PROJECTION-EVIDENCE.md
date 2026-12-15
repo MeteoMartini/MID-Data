@@ -57,3 +57,9 @@ Unprotected, divergent, forged, truncated or drifting observations fail
 closed. This is observation of a genuine promoted source, not a replacement
 for independent producer/decoder requirements or a grant of publication
 authority. The helper is deliberately not invoked by a production workflow.
+
+An ancestor of the protected Stable branch may be an intermediate commit
+that never became public Stable; the observation deliberately emits
+`ancestor-of-protected-stable` and does not attest historical promotion.
+Historical release/catalog evidence and actual source authority
+qualification must be checked independently before activation.

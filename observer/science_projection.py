@@ -193,7 +193,9 @@ def inspect_protected_source(get, *, source_sha, expected_tree):
         "protectedStableObservation": {
             "stableSha": stable,
             "stableTreeSha": stable_commit["tree"]["sha"],
-            "relationship": "exact" if source_sha == stable else "promoted-ancestor",
+            "relationship": "exact" if source_sha == stable else "ancestor-of-protected-stable",
+            # Ancestry does not attest historical promotion of an intermediate commit.
+            "historicalPromotionProven": False,
             "sourceCommitTreeBound": True,
         },
     }
