@@ -47,3 +47,13 @@ publisher handover: qualify an independently pinned science source with the
 complete original calculation and decoder/readback gates. D2 signatory
 migration remains separately qualified; never activate this donor in place
 of those source or consumer gates. No permanent parallel publisher/scheduler.
+
+### Protected science source observation
+The additional read-only helper explicitly binds the requested source SHA
+to the expected Git tree from authenticated repository API metadata, checks
+actual protected mid-stable and exact/ancestor relation, independently
+reconstructs the full Git tree and rereads the protected Stable ref.
+Unprotected, divergent, forged, truncated or drifting observations fail
+closed. This is observation of a genuine promoted source, not a replacement
+for independent producer/decoder requirements or a grant of publication
+authority. The helper is deliberately not invoked by a production workflow.

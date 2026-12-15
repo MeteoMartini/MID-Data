@@ -142,6 +142,63 @@ def inspect(document, *, expected_tree, source_sha):
     }
 
 
+def inspect_protected_source(get, *, source_sha, expected_tree):
+    """Observe an exact source on actual protected MID Stable history.
+
+    The caller supplies its authenticated read-only GitHub GET implementation.
+    Local JSON claims never determine the protected ref, commit or ancestry.
+    A valid observation is evidence only, not a producer/decoder admission.
+    """
+    if not SHA.fullmatch(str(source_sha)) or not SHA.fullmatch(str(expected_tree)):
+        raise ValueError("SCIENCE_SOURCE_SHA")
+    if not callable(get):
+        raise ValueError("SCIENCE_SOURCE_READER")
+    base = "repos/MeteoMartini/MID"
+
+    def stable_read():
+        row = get(f"{base}/branches/mid-stable")
+        if (not isinstance(row, dict) or row.get("name") != "mid-stable" or
+                row.get("protected") is not True or
+                not isinstance(row.get("commit"), dict) or
+                not SHA.fullmatch(str(row["commit"].get("sha")))):
+            raise ValueError("SCIENCE_STABLE_NOT_PROTECTED")
+        return row["commit"]["sha"]
+
+    stable = stable_read()
+    source = get(f"{base}/git/commits/{source_sha}")
+    if (not isinstance(source, dict) or source.get("sha") != source_sha or
+            not isinstance(source.get("tree"), dict) or source["tree"].get("sha") != expected_tree):
+        raise ValueError("SCIENCE_COMMIT_TREE_MISMATCH")
+    if source_sha != stable:
+        relation = get(f"{base}/compare/{source_sha}...{stable}")
+        if (not isinstance(relation, dict) or relation.get("status") != "ahead" or
+                not isinstance(relation.get("base_commit"), dict) or
+                relation["base_commit"].get("sha") != source_sha or
+                not isinstance(relation.get("merge_base_commit"), dict) or
+                relation["merge_base_commit"].get("sha") != source_sha or
+                type(relation.get("ahead_by")) is not int or relation["ahead_by"] <= 0 or
+                type(relation.get("behind_by")) is not int or relation["behind_by"] != 0):
+            raise ValueError("SCIENCE_SOURCE_NOT_PROMOTED_ANCESTOR")
+    stable_commit = source if stable == source_sha else get(f"{base}/git/commits/{stable}")
+    if (not isinstance(stable_commit, dict) or stable_commit.get("sha") != stable or
+            not isinstance(stable_commit.get("tree"), dict) or
+            not SHA.fullmatch(str(stable_commit["tree"].get("sha")))):
+        raise ValueError("SCIENCE_STABLE_COMMIT_MISMATCH")
+    tree = get(f"{base}/git/trees/{expected_tree}?recursive=1")
+    report = inspect(tree, expected_tree=expected_tree, source_sha=source_sha)
+    if stable_read() != stable:
+        raise ValueError("SCIENCE_STABLE_DRIFT")
+    return {
+        **report,
+        "protectedStableObservation": {
+            "stableSha": stable,
+            "stableTreeSha": stable_commit["tree"]["sha"],
+            "relationship": "exact" if source_sha == stable else "promoted-ancestor",
+            "sourceCommitTreeBound": True,
+        },
+    }
+
+
 def compare(first, second):
     keys = ("science", "consumerAdmission")
     for report in (first, second):

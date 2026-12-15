@@ -1,7 +1,7 @@
 import copy
 import unittest
 from collections import defaultdict
-from science_projection import git_object, tree_id, inspect, compare
+from science_projection import git_object, tree_id, inspect, compare, inspect_protected_source
 
 SOURCE = "1" * 40
 CANDIDATE = "2" * 40
@@ -126,6 +126,73 @@ class ProjectionTests(unittest.TestCase):
         corrupted["partitions"]["science"][0]["blobSha"] = "0"*40
         with self.assertRaisesRegex(ValueError, "SCIENCE_REPORT_INVALID"):
             compare(older, corrupted)
+
+
+class ProtectedSourceTests(unittest.TestCase):
+    def setUp(self):
+        self.doc = tree(BASE)
+        self.root = self.doc["sha"]
+        self.state = {
+            "stable": SOURCE, "protected": True, "tree": self.root,
+            "relation": {"status": "ahead", "base_commit": {"sha": SOURCE},
+                         "merge_base_commit": {"sha": SOURCE}, "ahead_by": 2, "behind_by": 0}
+        }
+        self.lookups = []
+        self.after_tree = None
+
+    def get(self, path):
+        self.lookups.append(path)
+        root = "repos/MeteoMartini/MID"
+        if path == f"{root}/branches/mid-stable":
+            return {"name": "mid-stable", "protected": self.state["protected"],
+                    "commit": {"sha": self.state["stable"]}}
+        if path == f"{root}/git/commits/{SOURCE}":
+            return {"sha": SOURCE, "tree": {"sha": self.state["tree"]}}
+        if path == f"{root}/git/commits/{CANDIDATE}":
+            return {"sha": CANDIDATE, "tree": {"sha": "3"*40}}
+        if path == f"{root}/compare/{SOURCE}...{CANDIDATE}":
+            return self.state["relation"]
+        if path == f"{root}/git/trees/{self.root}?recursive=1":
+            if self.after_tree:
+                self.after_tree()
+            return self.doc
+        self.fail(f"unexpected GET {path}")
+
+    def observe(self):
+        return inspect_protected_source(self.get, source_sha=SOURCE, expected_tree=self.root)
+
+    def test_exact_stable_and_ancestor_bind_commit_tree(self):
+        first = self.observe()
+        self.assertEqual(first["protectedStableObservation"]["relationship"], "exact")
+        self.state["stable"] = CANDIDATE
+        second = self.observe()
+        self.assertEqual(second["protectedStableObservation"]["relationship"], "promoted-ancestor")
+        self.assertEqual(second["scienceProjectionSha256"], first["scienceProjectionSha256"])
+        self.assertFalse(second["scienceAuthorityActivated"])
+        self.assertFalse(second["compatibilityAuthorized"])
+
+    def test_reject_unprotected_stable_and_wrong_commit_tree(self):
+        self.state["protected"] = False
+        with self.assertRaisesRegex(ValueError, "SCIENCE_STABLE_NOT_PROTECTED"):
+            self.observe()
+        self.state["protected"] = True
+        self.state["tree"] = "0"*40
+        with self.assertRaisesRegex(ValueError, "SCIENCE_COMMIT_TREE_MISMATCH"):
+            self.observe()
+
+    def test_reject_diverged_forged_and_non_ancestor_sources(self):
+        self.state["stable"] = CANDIDATE
+        good = self.state["relation"]
+        for patch in ({"status": "diverged"}, {"behind_by": 1}, {"ahead_by": 0},
+                      {"ahead_by": True}, {"merge_base_commit": {"sha": CANDIDATE}}):
+            self.state["relation"] = {**good, **patch}
+            with self.subTest(patch=patch), self.assertRaisesRegex(ValueError, "SCIENCE_SOURCE_NOT_PROMOTED_ANCESTOR"):
+                self.observe()
+
+    def test_reject_stable_drift_during_tree_verification(self):
+        self.after_tree = lambda: self.state.update(stable=CANDIDATE)
+        with self.assertRaisesRegex(ValueError, "SCIENCE_STABLE_DRIFT"):
+            self.observe()
 
 
 if __name__ == "__main__":
