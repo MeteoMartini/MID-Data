@@ -3,6 +3,8 @@ on:
   # First qualify the actual protected Data source by manual dispatch.
   # Transfer the existing MID cron only after verified replacement coverage.
   workflow_dispatch:
+  schedule:
+    - cron: '3,18,33,48 * * * *'
 permissions:
   contents: read
 concurrency:

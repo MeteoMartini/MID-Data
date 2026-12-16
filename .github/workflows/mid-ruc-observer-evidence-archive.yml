@@ -2,6 +2,8 @@ name: MID-Data native original observer archive (read-only)
 on:
   # No second schedule. The old MID archive remains authoritative during qualification.
   workflow_dispatch:
+  schedule:
+    - cron: '27 5 * * *'
 permissions:
   contents: read
   actions: read
