@@ -1,6 +1,8 @@
 name = "mid-ruc-schedule-watchdog"
 main = "src/index.js"
 compatibility_date = "2026-08-31"
+# Fail closed on unexpected redirects; required by the existing Watchdog fetch policy.
+compatibility_flags = ["fetch_redirect_error"]
 workers_dev = false
 
 [triggers]

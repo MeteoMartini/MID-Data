@@ -137,3 +137,10 @@ test('dynamic recovery requires promoted immutable signer, exact owner marker an
  for(const options of [{approved:false},{promoted:false},{foreignCheck:true}])await assert.rejects(invoke(options),/not independently approved|not promoted/);
  assert.throws(()=>config({...env,GITHUB_PUBLISHER_AUTHORITY_SIGNER_SHA:'d'.repeat(40)}),/signer not qualified/);
 });
+
+// Production Workers must support the existing redirect:'error' protection.
+test('watchdog deployment opts into fail-closed fetch redirects', async () => {
+  const {readFile} = await import('node:fs/promises');
+  const config = await readFile(new URL('./wrangler.toml', import.meta.url), 'utf8');
+  assert.match(config, /^compatibility_flags\s*=\s*\[\s*"fetch_redirect_error"\s*\]$/m);
+});
