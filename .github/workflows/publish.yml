@@ -448,7 +448,7 @@ jobs:
       - name: Prepare existing pinned Chromium and WebKit runtimes
         if: inputs.publish && (inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true')
         timeout-minutes: 10
-        run: node .mid/scripts/prepare-browser-runtimes.mjs
+        run: node tools/browser-runtime/scripts/prepare-browser-runtimes.mjs
       - name: Shipped catalog reader, public CORS and old-client original bytes in real browsers
         if: inputs.publish && (inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true')
         timeout-minutes: 5
