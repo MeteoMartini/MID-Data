@@ -39,7 +39,14 @@ jobs:
       lane: ${{ steps.plan.outputs.lane }}
       science_sha: ${{ steps.plan.outputs.science_sha }}
     steps:
-      - name: Pin protected publisher and promoted scientific source
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /contracts/science-authority.json
+            /tools/science_authority.py
+      - name: Pin protected publisher and Data-owned immutable scientific source
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -54,8 +61,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             test "$EXPECTED_PUBLISHER_SHA" = "$GITHUB_SHA"
           fi
-          source="$(gh api repos/MeteoMartini/MID/branches/mid-stable --jq 'select(.protected == true) | .commit.sha')"
-          [[ "$source" =~ ^[a-f0-9]{40}$ ]]
+          python3 tools/science_authority.py resolve >> "$GITHUB_OUTPUT"
           lane="$REQUESTED_LANE"
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then
             case '${{ github.event.schedule }}' in
@@ -66,7 +72,6 @@ jobs:
           fi
           [[ "$lane" = full || "$lane" = fast ]]
           echo "lane=$lane" >> "$GITHUB_OUTPUT"
-          echo "science_sha=$source" >> "$GITHUB_OUTPUT"
   prepare:
     needs: plan
     if: needs.plan.outputs.lane == 'full'
@@ -83,7 +88,6 @@ jobs:
       GITHUB_TOKEN: ${{ github.token }}
       MID_RUC_FORECAST_HOURS: '27'
       MID_RUC_EPS_DECODE_WORKERS: '2'
-      MID_EXPECTED_SIGNER_SHA: ${{ needs.plan.outputs.science_sha }}
       MID_EXPLICIT_D2_RUN: ''
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -96,6 +100,8 @@ jobs:
           path: .mid
           persist-credentials: false
           fetch-depth: 128
+      - name: Verify the independently pinned original science Git tree
+        run: python3 tools/science_authority.py verify --checkout .mid
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
@@ -127,7 +133,11 @@ jobs:
         if: steps.freshness.outputs.should_run == 'true'
         id: native_d2_approval
         working-directory: .mid
-        run: python tools/ruc/select_protected_d2_approval.py --source-sha "$MID_EXPECTED_SIGNER_SHA" --requested-run-id '' --github-output "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          signer="$(gh api repos/MeteoMartini/MID/branches/mid-stable --jq 'select(.protected == true) | .commit.sha')"
+          [[ "$signer" =~ ^[a-f0-9]{40}$ ]]
+          python tools/ruc/select_protected_d2_approval.py --source-sha "$signer" --requested-run-id '' --github-output "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: steps.native_d2_approval.outputs.available == 'true'
         with:
@@ -147,6 +157,7 @@ jobs:
         if: steps.freshness.outputs.should_run == 'true'
         id: seal
         run: |
+          python3 tools/science_authority.py verify --checkout .mid
           python tools/native_full.py seal --snapshot .mid/.ruc-pages/ruc > full-seal.json
           node .mid/tools/ruc/verify_prepared_snapshot.mjs .mid/.ruc-pages/ruc > full-js.json
           echo 'produced=true' >> "$GITHUB_OUTPUT"
