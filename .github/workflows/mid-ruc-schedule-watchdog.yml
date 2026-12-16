@@ -28,10 +28,10 @@ jobs:
       - name: Observe and recover original Full and Fast separately
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GITHUB_PUBLISHER_SHA: ${{ github.sha }}
           TRIGGER_SOURCE: github-watchdog
         run: |
           node --input-type=module - <<'JS'
           import {checkAndRecover} from './tools/cloudflare_watchdog/src/index.js';
-          console.log(JSON.stringify(await checkAndRecover(process.env)));
+          import {promotedWatchdogEnvironment} from './tools/cloudflare_watchdog/github-watchdog-authority.mjs';
+          console.log(JSON.stringify(await checkAndRecover(await promotedWatchdogEnvironment(process.env))));
           JS
