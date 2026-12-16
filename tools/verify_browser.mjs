@@ -9,6 +9,18 @@ import {pathToFileURL} from 'node:url';
 
 export const DATA_BASE='https://meteomartini.github.io/MID-Data/';
 const SHA=/^[a-f0-9]{64}$/;
+const GIT_SHA=/^[a-f0-9]{40}$/;
+const blobSha=bytes=>createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
+// Browser execution belongs to MID-Data. A changed App reader is a
+// compatibility event, not permission to silently replace the Data reader.
+export function qualifyReferenceReader(contract,reference,consumer){
+ if(contract?.schema!=='mid.data.reference-reader.v1'||contract.sourceRepository!=='MeteoMartini/MID'||contract.schemaContract!=='ruc-schema-v1'||
+  ![contract.sourceSha,contract.sourceTreeSha,contract.sourceBlobSha].every(v=>GIT_SHA.test(v??''))||
+  !Buffer.isBuffer(reference)||!Buffer.isBuffer(consumer)||reference.length<1||reference.length>100000||
+  blobSha(reference)!==contract.sourceBlobSha||!reference.equals(consumer))throw Error('Independent Data reference reader differs from promoted consumer; requalify compatibility');
+ return {readerBlobSha:contract.sourceBlobSha,referenceReaderSourceSha:contract.sourceSha,referenceReaderOwner:'MeteoMartini/MID-Data'};
+}
+
 export function expectedSnapshot(value){
  if(!SHA.test(value?.snapshotSha256??''))throw Error('Original publication snapshot identity required');
  return value.snapshotSha256;
@@ -50,11 +62,13 @@ export function probeDocument(expected){
 }
 async function main(){
  const publication=JSON.parse(await readFile(process.argv[2]||'publication.json','utf8')),expected=expectedSnapshot(publication);
- const root=resolve('.mid'),sourcePath=join(root,'src/rucDataCatalog.ts'),source=await readFile(sourcePath);
- if(source.length>100000)throw Error('Catalog reader source bound');
+ const root=resolve('.mid'),sourcePath=join(root,'src/rucDataCatalog.ts');
+ const reference=await readFile(new URL('../reference-reader/rucDataCatalog.ts',import.meta.url));
+ const contract=JSON.parse(await readFile(new URL('../contracts/reference-reader.json',import.meta.url),'utf8'));
+ const provenance=qualifyReferenceReader(contract,reference,await readFile(sourcePath));
  const decoderSha=execFileSync('git',['-C',root,'rev-parse','HEAD'],{encoding:'utf8',timeout:15000}).trim();
  if(!/^[a-f0-9]{40}$/.test(decoderSha))throw Error('Promoted reader source identity');
- const reader=stripTypeScriptTypes(source.toString('utf8'));
+ const reader=stripTypeScriptTypes(reference.toString('utf8'));
  const cli=await realpath(execFileSync('npm',['exec','--yes','--package=playwright@1.56.1','--','which','playwright'],{encoding:'utf8',timeout:90000,stdio:['ignore','pipe','inherit']}).trim());
  const require=createRequire(import.meta.url);assert.equal(require(join(dirname(cli),'package.json')).version,'1.56.1');const playwright=require(join(dirname(cli),'index.js'));
  const server=createServer((request,response)=>{
@@ -77,7 +91,7 @@ async function main(){
    }finally{await browser.close();}
   }
  }finally{await new Promise(ok=>server.close(ok));}
- const report={schema:'mid.data.browser-qualification.v1',scope:'public-target-reader-and-old-wire-only',snapshotSha256:expected,decoderSha,readerBlobSha:createHash('sha1').update('blob '+source.length+'\0').update(source).digest('hex'),engines,deviceQaVerified:false,sameOriginWorkerProxyVerified:false,productiveDataCutoverVerified:false,releaseAuthorized:false};
+ const report={schema:'mid.data.browser-qualification.v1',scope:'public-target-reader-and-old-wire-only',snapshotSha256:expected,decoderSha,...provenance,engines,deviceQaVerified:false,sameOriginWorkerProxyVerified:false,productiveDataCutoverVerified:false,releaseAuthorized:false};
  await writeFile('browser-proof.json',JSON.stringify(report,null,2)+'\n',{flag:'wx'});console.log(JSON.stringify(report));
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main().catch(error=>{console.error(error);process.exitCode=1;});

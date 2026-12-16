@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {DATA_BASE,expectedSnapshot,verifyBrowserTrace,probeDocument} from './verify_browser.mjs';
+import {DATA_BASE,expectedSnapshot,verifyBrowserTrace,probeDocument,qualifyReferenceReader} from './verify_browser.mjs';
 const origin='http://127.0.0.1:12345',sha='a'.repeat(64);
 function fixture(){const requests=['latest.json?mid_catalog=1','snapshots/'+sha+'.json','latest.json','runs/one.bin','runs/two.bin'].map(key=>({url:DATA_BASE+key,method:'GET',cookie:false,authorization:false}));return {requests,responses:requests.map(r=>({url:r.url,status:200,cors:'*'}))};}
 test('only an exact authenticated publication snapshot can form the probe',()=>{assert.equal(expectedSnapshot({snapshotSha256:sha}),sha);for(const v of [null,{}, {snapshotSha256:'../escape'},{snapshotSha256:'g'.repeat(64)}])assert.throws(()=>expectedSnapshot(v));assert.throws(()=>probeDocument('</script>'));});
@@ -12,3 +12,17 @@ for(const [name,change] of [
  ['missing response',f=>{f.responses.pop();}],['duplicate response',f=>{f.responses[1]=f.responses[0];}],['partial trace',f=>{f.requests.length=2;f.responses.length=2;}]
 ])test('reject '+name,()=>{const f=fixture();change(f);assert.throws(()=>verifyBrowserTrace(f.requests,f.responses,origin));});
 test('only bounded loopback origin can host the probe',()=>{const f=fixture();for(const o of ['https://evil.test','http://localhost:12345',origin+'/extra'])assert.throws(()=>verifyBrowserTrace(f.requests,f.responses,o));});
+
+test('Data-owned reference reader uses exact original source bytes and rejects App drift',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const contract=JSON.parse(await readFile(new URL('../contracts/reference-reader.json',import.meta.url),'utf8'));
+ const reference=await readFile(new URL('../reference-reader/rucDataCatalog.ts',import.meta.url));
+ assert.equal(qualifyReferenceReader(contract,reference,Buffer.from(reference)).readerBlobSha,'6b0b6bb9ae284aeddf1dfa9f830bdf0621cf01e4');
+ for(const [pin,ref,consumer] of [
+  [{...contract,sourceBlobSha:'a'.repeat(40)},reference,reference],
+  [contract,Buffer.concat([reference,Buffer.from(' ')]),reference],
+  [contract,reference,Buffer.concat([reference,Buffer.from(' ')])],
+  [{...contract,sourceTreeSha:'invalid'},reference,reference],
+  [{...contract,schemaContract:'unknown'},reference,reference]
+ ])assert.throws(()=>qualifyReferenceReader(pin,ref,consumer),/requalify compatibility/);
+});
