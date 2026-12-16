@@ -76,7 +76,7 @@ def decide(event, get=api_json, *, sha=None, qualify_original=qualify):
     return decision
 
 
-def recheck(event, evidence, get=api_json, *, sha, run_id, attempt):
+def recheck(event, evidence, get=api_json, *, sha, run_id, attempt, qualify_original=qualify):
     if event == "workflow_dispatch":
         return  # manual qualification is always read-only and intentionally independent
     if event != "schedule":
@@ -89,12 +89,21 @@ def recheck(event, evidence, get=api_json, *, sha, run_id, attempt):
             evidence.get("workflowSha") != sha or evidence.get("runId") != run_id or
             evidence.get("runAttempt") != attempt or evidence.get("state") != READY or
             evidence.get("ready") is not True or evidence.get("publicationAuthorized") is not False or
+            evidence.get("productionSloAuthorized") is not False or
             q.get("schema") != "mid.data.observer-handoff-qualification.v1" or
             q.get("dataSha") != sha or q.get("publicationAuthorized") is not False or
+            q.get("productionSloAuthorized") is not False or
             not all(isinstance(q.get(k),dict) and type(q[k].get("runId")) is int and q[k]["runId"]>0
                     for k in ("manualObserver","manualArchive","dynamicFull","dynamicFast"))):
         raise ValueError("original handoff qualification identity drift")
     current_head(get,sha)
+    # The local receipt is a correlation record, not a trust root. Re-read all
+    # original authenticated runs, attempts, jobs, artifacts, digests and
+    # current source before every measurement. A newer/replaced/expired or
+    # changed original fails closed; the next scheduled decision can rebind.
+    qualified=qualify_original(get,sha)
+    if json.dumps(qualified,sort_keys=True,allow_nan=False) != json.dumps(q,sort_keys=True,allow_nan=False):
+        raise ValueError("original handoff qualification evidence drift")
     fresh=legacy_state(get)
     if fresh != {"state": READY, "ready": True, "legacy": evidence.get("legacy")}:
         raise ValueError("legacy observer handoff changed immediately before measurement")

@@ -1,5 +1,6 @@
 """Deterministic fence, standby artifact and exact workflow contract tests."""
 from pathlib import Path
+import copy
 import tempfile
 import unittest
 
@@ -91,21 +92,59 @@ class HandoffTests(unittest.TestCase):
 
     def test_final_fence_detects_state_drift_after_initial_qualification(self):
         q={"schema":"mid.data.observer-handoff-qualification.v1","dataSha":SHA,"publicationAuthorized":False,
-           **{k:{"runId":i+1} for i,k in enumerate(("manualObserver","manualArchive","dynamicFull","dynamicFast"))}}
+           "productionSloAuthorized":False,
+           **{k:{"runId":i+1,"runAttempt":1,"jobIds":[i+100],"artifacts":[{"id":i+200,"digest":"sha256:"+"a"*64,"name":k}]}
+              for i,k in enumerate(("manualObserver","manualArchive","dynamicFull","dynamicFast"))}}
         read,_=self.reader()
         decision=decide("schedule",read,sha=SHA,qualify_original=lambda *_:q)
         receipt={**decision,"schema":"mid.data.ruc.observer-handoff.v1","repository":"MeteoMartini/MID-Data",
-                 "workflowSha":SHA,"runId":42,"runAttempt":1,"publicationAuthorized":False}
+                 "workflowSha":SHA,"runId":42,"runAttempt":1,"publicationAuthorized":False,"productionSloAuthorized":False}
         def with_head(reader):
             return lambda url: {"name":"main","protected":True,"commit":{"sha":SHA}} if url.endswith("/branches/main") else reader(url)
-        recheck("schedule",receipt,with_head(self.reader()[0]),sha=SHA,run_id=42,attempt=1)
+        recheck("schedule",receipt,with_head(self.reader()[0]),sha=SHA,run_id=42,attempt=1,qualify_original=lambda *_:q)
         active={w:"disabled_manually" for w in LEGACY};active[next(iter(LEGACY))]="active"
         with self.assertRaisesRegex(ValueError,"changed immediately"):
-            recheck("schedule",receipt,with_head(self.reader(active)[0]),sha=SHA,run_id=42,attempt=1)
+            recheck("schedule",receipt,with_head(self.reader(active)[0]),sha=SHA,run_id=42,attempt=1,qualify_original=lambda *_:q)
         with self.assertRaisesRegex(ValueError,"identity drift"):
-            recheck("schedule",dict(receipt,runAttempt=2),with_head(self.reader()[0]),sha=SHA,run_id=42,attempt=1)
+            recheck("schedule",dict(receipt,runAttempt=2),with_head(self.reader()[0]),sha=SHA,run_id=42,attempt=1,qualify_original=lambda *_:q)
         with self.assertRaisesRegex(ValueError,"changed immediately"):
-            recheck("schedule",receipt,with_head(self.reader(running=(next(iter(LEGACY)),"queued"))[0]),sha=SHA,run_id=42,attempt=1)
+            recheck("schedule",receipt,with_head(self.reader(running=(next(iter(LEGACY)),"queued"))[0]),sha=SHA,run_id=42,attempt=1,qualify_original=lambda *_:q)
+
+    def test_recheck_rebinds_every_original_job_attempt_artifact_and_digest(self):
+        keys=("manualObserver","manualArchive","dynamicFull","dynamicFast")
+        q={"schema":"mid.data.observer-handoff-qualification.v1","dataSha":SHA,
+           "publicationAuthorized":False,"productionSloAuthorized":False,
+           **{k:{"runId":i+100,"runAttempt":1,"jobIds":[i+200],
+                 "artifacts":[{"id":i+300,"digest":"sha256:"+"b"*64,"name":k}]}
+              for i,k in enumerate(keys)}}
+        read,_=self.reader()
+        decision=decide("schedule",read,sha=SHA,qualify_original=lambda *_:copy.deepcopy(q))
+        receipt={**decision,"schema":"mid.data.ruc.observer-handoff.v1","repository":"MeteoMartini/MID-Data",
+                 "workflowSha":SHA,"runId":42,"runAttempt":1,
+                 "publicationAuthorized":False,"productionSloAuthorized":False}
+        def go(evidence, fresh):
+            read,_=self.reader()
+            get=lambda url: {"name":"main","protected":True,"commit":{"sha":SHA}} if url.endswith("/branches/main") else read(url)
+            recheck("schedule",evidence,get,sha=SHA,run_id=42,attempt=1,qualify_original=fresh)
+        go(receipt,lambda *_:copy.deepcopy(q))
+        for lane in keys:
+            for field,value in (("runId",999),("runAttempt",2),("jobIds",[999]),("artifacts",[])):
+                with self.subTest(lane=lane,field=field):
+                    tampered=copy.deepcopy(receipt);tampered["qualification"][lane][field]=value
+                    with self.assertRaisesRegex(ValueError,"evidence drift"):
+                        go(tampered,lambda *_:q)
+            for field,value in (("id",999),("digest","sha256:"+"c"*64),("name","foreign")):
+                tampered=copy.deepcopy(receipt)
+                tampered["qualification"][lane]["artifacts"][0][field]=value
+                with self.assertRaisesRegex(ValueError,"evidence drift"):
+                    go(tampered,lambda *_:q)
+        replaced=copy.deepcopy(q);replaced["dynamicFull"]["runAttempt"]=2
+        with self.assertRaisesRegex(ValueError,"evidence drift"):
+            go(receipt,lambda *_:replaced)
+        with self.assertRaisesRegex(ValueError,"expired"):
+            go(receipt,lambda *_:(_ for _ in ()).throw(ValueError("expired original")))
+        with self.assertRaisesRegex(ValueError,"identity drift"):
+            go(dict(receipt,productionSloAuthorized=True),lambda *_:q)
 
     def test_standby_not_a_measurement_and_not_lineage_drift(self):
         values = dict(event_id=42, attempt=1, lineage_ready="true",
