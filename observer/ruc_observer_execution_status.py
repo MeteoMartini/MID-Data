@@ -30,7 +30,8 @@ def timestamp(value):
 
 
 def classify(*, event_id, attempt, lineage_ready, checkout_sha=None,
-             main_sha=None, workflow_sha=None, directory=None, readback=None):
+             main_sha=None, workflow_sha=None, directory=None, readback=None,
+             schedule_handoff_state=""):
     if (type(event_id) is not int or event_id < 1 or
             type(attempt) is not int or attempt < 1):
         raise ValueError("invalid GitHub Actions event provenance")
@@ -62,6 +63,14 @@ def classify(*, event_id, attempt, lineage_ready, checkout_sha=None,
     if not ready:
         if (dirpath is not None and dirpath.is_file()) or (rbpath is not None and rbpath.is_file()):
             raise ValueError("untrusted files exist after data-lineage skip")
+        return result
+
+    if schedule_handoff_state not in ("", "manual-qualification", "legacy-retired", "standby-legacy-coverage"):
+        raise ValueError("untrusted handoff state")
+    if schedule_handoff_state == "standby-legacy-coverage":
+        if (dirpath is not None and dirpath.is_file()) or (rbpath is not None and rbpath.is_file()):
+            raise ValueError("unexpected measurements in handoff standby")
+        result["result"] = "schedule-handoff-standby"
         return result
 
     result["result"] = "missing-directory-evidence"
@@ -115,6 +124,7 @@ def main():
     p.add_argument("--run-id", type=int, required=True)
     p.add_argument("--attempt", type=int, required=True)
     p.add_argument("--lineage-ready", required=True)
+    p.add_argument("--schedule-handoff-state", default="")
     p.add_argument("--checkout-sha", default="")
     p.add_argument("--main-sha", default="")
     p.add_argument("--workflow-sha", default="")
@@ -125,7 +135,8 @@ def main():
     evidence = classify(event_id=a.run_id, attempt=a.attempt,
                         lineage_ready=a.lineage_ready, checkout_sha=a.checkout_sha,
                         main_sha=a.main_sha, workflow_sha=a.workflow_sha,
-                        directory=a.directory, readback=a.readback)
+                        directory=a.directory, readback=a.readback,
+                        schedule_handoff_state=a.schedule_handoff_state)
     with a.output.open("x", encoding="utf-8") as out:
         json.dump(evidence, out, ensure_ascii=False, sort_keys=True, allow_nan=False)
         out.write("\n")

@@ -1,0 +1,8 @@
+{
+  "schema": "mid.data.reference-reader.v1",
+  "sourceRepository": "MeteoMartini/MID",
+  "sourceSha": "4ec28563f4770c996fdacb8871b5736099bbefb9",
+  "sourceTreeSha": "5c4c4507be9324704ef9e6608d758b7395284b02",
+  "sourceBlobSha": "6b0b6bb9ae284aeddf1dfa9f830bdf0621cf01e4",
+  "schemaContract": "ruc-schema-v1"
+}

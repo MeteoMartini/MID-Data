@@ -14,18 +14,31 @@ public pointers or directory listings are never original GRIB/EPS proof,
 exact first availability, client adoption or a production SLO. The old MID
 issuer and historical records remain distinct, not rewritten or merged.
 
-**Activation fence:** Existing MID observer and archive schedules remain
-unchanged. These two workflows are limited to manual dispatch after reviewed
-protected Data integration; no new schedule or credentials. Verify native
-original directory sample and public Data/Worker readback, authentic run,
-attempt/digest, archive and missing/failed paths, including during an actual
-MID application Main/Stable divergence. Check replacement coverage before
-moving the same existing observer cron (3,18,33,48) and archive cron (27 5 UTC)
-under controlled handoff; avoid a persistent duplicate schedule. Preserve old
-original archive history and keep status coverage explicit across the issuer
-change. Do not combine old and new artifacts under one issuer or claim 168h
-coverage before enough actual qualified observations. Stop at HOLD if coverage
-or authority is unverified. No D2 signing/producer changes in this package.
+**Activation fence (temporary handoff, not production admission):** Existing
+MID observer and archive schedules remain authoritative during native manual
+qualification. Their exact original cron values are transferred together
+only on qualified protected Data Main after the dynamic authority and
+consumer gates. During the transition, native scheduled runs issue a separate
+native standby/ready decision artifact; no DWD/Pages/Worker measurement or
+scientific archive runs while either exact legacy workflow is active or a
+legacy run remains nonterminal. HTTP errors, foreign identity, unknown state,
+partial run inventory or state drift fail closed. No token, rights, scheduler,
+new cadence or production publication is added. A successful standby run is
+not an observation or substitute for proof of coverage.
+
+Before either legacy trigger is retired, independently verify exact protected
+native manual observer and archive artifacts, natural paired standby trigger
+evidence, source/profile admission and current original data freshness.
+Explicitly coordinate one owner for both trigger changes; verify both old
+states and all outstanding runs after retirement. Obtain actual new scheduled
+observer and archive original evidence (manual fallback if necessary is
+separate). Never re-enable legacy triggers while native measurement is
+enabled: HOLD, safely disable the new schedules first if rollback is required.
+After new native coverage is verified, remove this temporary cross-repository
+read dependency through a separately qualified protected Data change.
+Historical old and new artifacts retain distinct issuers; never claim an
+SLO from standby or missing observations. No D2 signing/producer changes in
+this package.
 
 The existing required `tests` job additionally runs the native observer suite
 on pull requests. Its PR-only concurrency key does not take the production

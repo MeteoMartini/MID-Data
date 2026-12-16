@@ -156,6 +156,21 @@ jobs:
           path: .mid
           persist-credentials: false
           fetch-depth: 128
+      - name: Resolve independently pinned native science (not the App release)
+        if: inputs.lane == 'fast' || inputs.producer_repository == 'MeteoMartini/MID-Data'
+        id: science
+        run: python3 tools/science_authority.py resolve >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.lane == 'fast' || inputs.producer_repository == 'MeteoMartini/MID-Data'
+        with:
+          repository: MeteoMartini/MID
+          ref: ${{ steps.science.outputs.science_sha }}
+          path: .science
+          persist-credentials: false
+          fetch-depth: 128
+      - name: Verify the exact science SHA and Git tree before native calculation/admission
+        if: inputs.lane == 'fast' || inputs.producer_repository == 'MeteoMartini/MID-Data'
+        run: python3 tools/science_authority.py verify --checkout .science
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.23.5
@@ -221,7 +236,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$PRODUCER_REPOSITORY" = MeteoMartini/MID-Data ]; then
-            python3 ../tools/native_full.py admit --snapshot ../snapshot --science . --identity ../producer.json > ../admission.json
+            python3 ../tools/native_full.py admit --snapshot ../snapshot --science ../.science --identity ../producer.json > ../admission.json
           else
             python3 tools/ruc/prepared_snapshot.py admit --snapshot ../snapshot --run-id "$SOURCE_RUN" --event-sha "$SOURCE_EVENT" --attempt "$SOURCE_ATTEMPT" --independent-event-lineage > ../admission.json
           fi
@@ -244,17 +259,17 @@ jobs:
               archive['repository']='MeteoMartini/MID-Data'
           json.dump(archive,open('archive.json','w'))
           PY
-      - name: Prepare promoted MID science runtime for native Fast and archive recovery
+      - name: Prepare independent immutable science runtime for native Fast and archive recovery
         if: inputs.lane == 'fast'
-        working-directory: .mid
+        working-directory: .science
         run: |
           set -euo pipefail
           python3 -m pip install --disable-pip-version-check -r tools/ruc/requirements-pages.txt
           python3 -m eccodes selfcheck
-      - name: Native Fast from promoted original MID science without application build
+      - name: Native Fast from independent immutable science without application build
         if: inputs.lane == 'fast' && inputs.rollback_run_id == ''
         id: fast_science
-        working-directory: .mid
+        working-directory: .science
         run: |
           set -euo pipefail
           test -f MID_INDEPENDENT_DATA_PLANE_CONTRACT.md
@@ -373,8 +388,14 @@ jobs:
         if: inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true'
         env:
           EXPECTED_STABLE: ${{ steps.stable.outputs.sha }}
+          MID_NATIVE_SCIENCE_REQUIRED: ${{ inputs.lane == 'fast' || inputs.producer_repository == 'MeteoMartini/MID-Data' }}
         run: |
           set -euo pipefail
+          case "$MID_NATIVE_SCIENCE_REQUIRED" in
+            true) python3 tools/science_authority.py verify --checkout .science > science-fence.json ;;
+            false) ;;
+            *) exit 1 ;;
+          esac
           python3 tools/fence_decoder.py > decoder-fence.json
           # Main may be publishing a newer app. We do not write its site or refs.
           test "$(gh api repos/MeteoMartini/MID-Data/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
@@ -389,6 +410,7 @@ jobs:
             artifact.json
             publication.json
             decoder-fence.json
+            science-fence.json
             pages-artifact-visibility.json
             fast-native-manifest.json
             fast-source-grib-manifest.json
@@ -426,7 +448,7 @@ jobs:
       - name: Prepare existing pinned Chromium and WebKit runtimes
         if: inputs.publish && (inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true')
         timeout-minutes: 10
-        run: node .mid/scripts/prepare-browser-runtimes.mjs
+        run: node tools/browser-runtime/scripts/prepare-browser-runtimes.mjs
       - name: Shipped catalog reader, public CORS and old-client original bytes in real browsers
         if: inputs.publish && (inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true')
         timeout-minutes: 5

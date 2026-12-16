@@ -155,6 +155,14 @@ def read_artifact(path: Path):
         readbacks.append(row)
     if bool(readbacks) != (status.get('publicReadbackCaptured') is True):
         raise ValueError('readback presence disagrees with observer status')
+    if status.get('result') == 'schedule-handoff-standby':
+        if directory or readbacks or any(status.get(flag) is not False for flag in (
+                'directoryObserved', 'pagesObservedValid', 'workerObservedValid',
+                'sameRunObserved', 'publicReadbackCaptured')):
+            raise ValueError('handoff standby incorrectly claims observations')
+        return {'runId': run_id, 'runAttempt': attempt,
+                'kind': 'schedule-handoff-standby', 'directory': [], 'readback': [],
+                'workflowSha': identities[2]}
     expected_result = ('missing-directory-evidence' if not directory else
                        'directory-only-no-public-readback' if not readbacks else
                        'directory-and-pages-worker-observed' if readbacks[0]['sameRun'] else
@@ -216,7 +224,7 @@ def bundle(paths, ending_at_utc, run_manifest=None):
         'supersededAttemptCount': len(records)-len(accepted),
         'zipArtifactsAccepted': len(records),
         'distinctGitHubRunsSelected': len(accepted),
-        'unverifiedDataLineageOrUnmeasuredRuns': sum(r['kind'] in ('missing-status','unverified-data-lineage') for r in accepted),
+        'unverifiedDataLineageOrUnmeasuredRuns': sum(r['kind'] in ('missing-status','unverified-data-lineage','schedule-handoff-standby') for r in accepted),
         'directorySamples': len(directory),
         'publicReadbacks': len(readbacks),
         'selectedRunAttempts': [{'runId': r['runId'], 'runAttempt': r['runAttempt'],
