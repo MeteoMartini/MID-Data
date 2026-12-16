@@ -44,15 +44,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          python3 observer/schedule_handoff.py --recheck
           cutoff="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           echo "cutoff=$cutoff" >> "$GITHUB_OUTPUT"
           python observer/ruc_github_observer_collect.py --cutoff-utc "$cutoff" --output-dir .ruc-observer-evidence
       - name: Compute interval-censored observations (never production SLO)
         if: steps.lineage.outputs.ready == 'true' && steps.lineage.outputs.schedule_ready == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           CUTOFF: ${{ steps.collect.outputs.cutoff }}
         run: |
           set -euo pipefail
+          python3 observer/schedule_handoff.py --recheck
+          unset GH_TOKEN
           python observer/ruc_p1p5_censor_audit.py \
             --directory .ruc-observer-evidence/directory.jsonl \
             --readbacks .ruc-observer-evidence/readbacks.jsonl \

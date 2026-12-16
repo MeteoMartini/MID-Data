@@ -21,9 +21,8 @@ only on qualified protected Data Main after the dynamic authority and
 consumer gates. During the transition, native scheduled runs issue a separate
 native standby/ready decision artifact; no DWD/Pages/Worker measurement or
 scientific archive runs while either exact legacy workflow is active or a
-legacy run remains nonterminal. HTTP errors, foreign identity, unknown state,
-partial run inventory or state drift fail closed. No token, rights, scheduler,
-new cadence or production publication is added. A successful standby run is
+legacy run remains nonterminal. Before returning ready, the handoff verifies both original native manual observer/archive runs and the exact current protected Data SHA’s successful dynamic Full/Fast publisher authority, lane, original deployment, public byte and browser gates with attempt-bound artifact IDs and digests. Older heads, static profiles, probes, partial inventories, missing or expired original evidence fail closed. These are provenance checks, not a substitute for independent public byte and archival content qualification. The existing job token is scoped to read-only Actions metadata; no unauthenticated fallback. Re-bind the exact run decision and recheck both old workflow states and all nonterminal inventories immediately before each native measurement or archive collection; abort on drift. HTTP errors, foreign identity, unknown state,
+partial run inventory or state drift fail closed. No new credential, write permission, scheduler, new cadence or production publication is added; the observer job adds only existing-scoped Actions:read for authenticated evidence. A successful standby run is
 not an observation or substitute for proof of coverage.
 
 Before either legacy trigger is retired, independently verify exact protected

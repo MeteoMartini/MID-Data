@@ -7,6 +7,7 @@ on:
     - cron: '3,18,33,48 * * * *'
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: mid-ruc-availability-observer
   cancel-in-progress: false
@@ -36,10 +37,19 @@ jobs:
         run: python -m unittest discover -s observer -p 'test_*.py'
       - name: DWD directory availability without downloading GRIB data
         if: steps.lineage.outputs.ready == 'true' && steps.lineage.outputs.schedule_ready == 'true'
-        run: python observer/dwd_availability_observer.py --runs 2 --output "dwd-observation-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.jsonl"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 observer/schedule_handoff.py --recheck
+          unset GH_TOKEN
+          python observer/dwd_availability_observer.py --runs 2 --output "dwd-observation-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.jsonl"
       - name: Observe authoritative public Data Pages and MID Worker separately
         if: steps.lineage.outputs.ready == 'true' && steps.lineage.outputs.schedule_ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          python3 observer/schedule_handoff.py --recheck
+          unset GH_TOKEN
           python observer/ruc_e2e_readback.py \
             --pages-base 'https://meteomartini.github.io/MID-Data/' \
             --worker-url 'https://www.midwx.app/api/mid-worker' \

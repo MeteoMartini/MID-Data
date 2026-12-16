@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from schedule_handoff import BASE, LEGACY, NONTERMINAL, STANDBY, READY, decide
+from schedule_handoff import BASE, LEGACY, NONTERMINAL, STANDBY, READY, decide, recheck
 from ruc_observer_execution_status import classify
 from ruc_observer_artifact_bundle import read_artifact, bundle
 from test_ruc_observer_artifact_bundle import artifact, TIME
@@ -53,10 +53,12 @@ class HandoffTests(unittest.TestCase):
 
     def test_both_pinned_disabled_workflows_and_all_drained_inventories(self):
         read, calls = self.reader()
-        value = decide("schedule", read)
+        q={"schema":"mid.data.observer-handoff-qualification.v1","dataSha":SHA,"publicationAuthorized":False}
+        value = decide("schedule", read,sha=SHA,qualify_original=lambda get,sha:q)
+        self.assertEqual(value["qualification"],q)
         self.assertEqual(value["state"], READY)
         self.assertIs(value["ready"], True)
-        self.assertEqual(len(calls), 2 * len(LEGACY) + len(LEGACY) * len(NONTERMINAL))
+        self.assertEqual(len(calls), 2 * (2 * len(LEGACY) + len(LEGACY) * len(NONTERMINAL)))
 
     def test_every_nonterminal_legacy_state_fences_measurement(self):
         for wid in LEGACY:
@@ -81,6 +83,29 @@ class HandoffTests(unittest.TestCase):
             decide("schedule", self.reader(malformed=True)[0])
         with self.assertRaises(OSError):
             decide("schedule", lambda _: (_ for _ in ()).throw(OSError("transport")))
+
+    def test_legacy_disabled_does_not_authorize_unqualified_native_runs(self):
+        read,_=self.reader()
+        with self.assertRaisesRegex(ValueError,"missing exact"):
+            decide("schedule",read,sha=SHA,qualify_original=lambda *_: (_ for _ in ()).throw(ValueError("missing exact qualification")))
+
+    def test_final_fence_detects_state_drift_after_initial_qualification(self):
+        q={"schema":"mid.data.observer-handoff-qualification.v1","dataSha":SHA,"publicationAuthorized":False,
+           **{k:{"runId":i+1} for i,k in enumerate(("manualObserver","manualArchive","dynamicFull","dynamicFast"))}}
+        read,_=self.reader()
+        decision=decide("schedule",read,sha=SHA,qualify_original=lambda *_:q)
+        receipt={**decision,"schema":"mid.data.ruc.observer-handoff.v1","repository":"MeteoMartini/MID-Data",
+                 "workflowSha":SHA,"runId":42,"runAttempt":1,"publicationAuthorized":False}
+        def with_head(reader):
+            return lambda url: {"name":"main","protected":True,"commit":{"sha":SHA}} if url.endswith("/branches/main") else reader(url)
+        recheck("schedule",receipt,with_head(self.reader()[0]),sha=SHA,run_id=42,attempt=1)
+        active={w:"disabled_manually" for w in LEGACY};active[next(iter(LEGACY))]="active"
+        with self.assertRaisesRegex(ValueError,"changed immediately"):
+            recheck("schedule",receipt,with_head(self.reader(active)[0]),sha=SHA,run_id=42,attempt=1)
+        with self.assertRaisesRegex(ValueError,"identity drift"):
+            recheck("schedule",dict(receipt,runAttempt=2),with_head(self.reader()[0]),sha=SHA,run_id=42,attempt=1)
+        with self.assertRaisesRegex(ValueError,"changed immediately"):
+            recheck("schedule",receipt,with_head(self.reader(running=(next(iter(LEGACY)),"queued"))[0]),sha=SHA,run_id=42,attempt=1)
 
     def test_standby_not_a_measurement_and_not_lineage_drift(self):
         values = dict(event_id=42, attempt=1, lineage_ready="true",
@@ -122,6 +147,8 @@ class HandoffTests(unittest.TestCase):
             for name in names:
                 block = wt.split("- name: " + name + "\n", 1)[1].split("\n      - ", 1)[0]
                 self.assertIn("steps.lineage.outputs.schedule_ready == 'true'", block)
+            self.assertGreaterEqual(wt.count("python3 observer/schedule_handoff.py --recheck"),2)
+            self.assertIn("actions: read", wt)
             self.assertIn("observer-schedule-handoff-${{ github.run_id }}-${{ github.run_attempt }}", wt)
             self.assertNotIn(": write", wt)
             self.assertEqual(wt.count("  schedule:"), 1)
