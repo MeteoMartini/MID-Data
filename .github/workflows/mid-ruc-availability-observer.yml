@@ -1,0 +1,71 @@
+name: MID-Data DWD RUC observation (read-only)
+on:
+  # First qualify the actual protected Data source by manual dispatch.
+  # Transfer the existing MID cron only after verified replacement coverage.
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mid-ruc-availability-observer
+  cancel-in-progress: false
+jobs:
+  observe:
+    if: github.repository == 'MeteoMartini/MID-Data' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Load immutable protected Data source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify native Data source and executing workflow identity
+        id: lineage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash observer/qualify_data_observer.sh mid-ruc-availability-observer.yml
+      - name: Prepare Python 3.12
+        if: steps.lineage.outputs.ready == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Original read-only observer regression and issuer checks
+        if: steps.lineage.outputs.ready == 'true'
+        run: python -m unittest discover -s observer -p 'test_*.py'
+      - name: DWD directory availability without downloading GRIB data
+        if: steps.lineage.outputs.ready == 'true'
+        run: python observer/dwd_availability_observer.py --runs 2 --output "dwd-observation-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.jsonl"
+      - name: Observe authoritative public Data Pages and MID Worker separately
+        if: steps.lineage.outputs.ready == 'true'
+        run: |
+          python observer/ruc_e2e_readback.py \
+            --pages-base 'https://meteomartini.github.io/MID-Data/' \
+            --worker-url 'https://www.midwx.app/api/mid-worker' \
+            --output "ruc-e2e-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
+      - name: Record actual execution and no-measurement state
+        if: always()
+        env:
+          LINEAGE_READY: ${{ steps.lineage.outputs.ready }}
+          CHECKOUT_SHA: ${{ steps.lineage.outputs.checkout_sha }}
+          MAIN_SHA: ${{ steps.lineage.outputs.main_sha }}
+          WORKFLOW_SHA: ${{ steps.lineage.outputs.workflow_sha }}
+        run: |
+          python3 observer/ruc_observer_execution_status.py \
+            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --lineage-ready "$LINEAGE_READY" --checkout-sha "$CHECKOUT_SHA" \
+            --main-sha "$MAIN_SHA" --workflow-sha "$WORKFLOW_SHA" \
+            --directory "dwd-observation-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.jsonl" \
+            --readback "ruc-e2e-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json" \
+            --output "ruc-observer-status-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
+      - name: Preserve original read-only observation and status
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dwd-ruc-observation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dwd-observation-${{ github.run_id }}-${{ github.run_attempt }}.jsonl
+            ruc-e2e-${{ github.run_id }}-${{ github.run_attempt }}.json
+            ruc-observer-status-${{ github.run_id }}-${{ github.run_attempt }}.json
+          retention-days: 14
+          if-no-files-found: error
+          compression-level: 6

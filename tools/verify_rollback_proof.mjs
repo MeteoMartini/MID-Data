@@ -4,7 +4,9 @@ const original=JSON.parse(await readFile('rollback-selection.json','utf8')),proo
 if(proof.runId!==original.run_id||proof.runAttempt!==original.run_attempt)throw Error('Fast rollback original issuer run mismatch');
 const response=await fetch('https://token.actions.githubusercontent.com/.well-known/jwks',{redirect:'error',signal:AbortSignal.timeout(15000)});
 if(!response.ok)throw Error('Fast rollback issuer keys unavailable');
-const verified=await verifyIndependentFastOidcProof(proof,await response.json(),{publisherSha:original.publisher_sha});
+const authority=JSON.parse(await readFile('.mid/contracts/ruc-data-publisher.json','utf8'));
+if(proof.publisherSha!==original.publisher_sha)throw Error('Fast rollback original publisher mismatch');
+const verified=await verifyIndependentFastOidcProof(proof,await response.json(),proof.publisherAuthority===undefined?{publisherSha:original.publisher_sha}:{publisherSha:authority.publisherSha,publisherAuthoritySignerSha:authority.publisherAuthoritySignerSha});
 const admission=JSON.parse(await readFile('fast-admission.json','utf8'));
 if(!verified||verified.sha!==admission.fastManifestSha256||verified.run!==admission.run)throw Error('Fast rollback original issuer proof rejected');
 console.log(JSON.stringify({schema:'mid.fast.original-rollback-proof.v1',originalRunId:original.run_id,publisherSha:original.publisher_sha,manifestSha256:verified.sha,run:verified.run}));
