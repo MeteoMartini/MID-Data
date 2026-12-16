@@ -1,6 +1,8 @@
 import hashlib
 import json
 from pathlib import Path
+import subprocess
+import textwrap
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -54,3 +56,33 @@ class DataD2CandidateTests(unittest.TestCase):
         self.assertIn('cmp d2-authority-before.json d2-authority-after.json',w)
         self.assertIn('--deny-self-hosted-runners',w)
         self.assertIn(contract['artifact'],w)
+
+    def test_exact_input_inventory_is_archived_and_rejected_on_drift(self):
+        root=Path(__file__).resolve().parents[1]
+        w=(root/'.github/workflows/d2-original-qualification.yml').read_text()
+        guard_start='          test -s d2-originals/inventory-input.json\n'
+        guard_end='      - name: Archive signed original D2 evidence, not deployed data\n'
+        self.assertEqual(w.count(guard_start),1)
+        self.assertEqual(w.count(guard_end),1)
+        before,archive=w.split(guard_end)
+        gate=textwrap.dedent(guard_start+before.split(guard_start)[1])
+        self.assertIn('            d2-originals/inventory-input.json\n',archive.split('      - name: Scope notice')[0])
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d); (p/'d2-originals').mkdir(); (p/'d2-original-approved').mkdir()
+            source=p/'d2-originals/inventory-input.json'
+            report=p/'original-dwd-approval-report.json'
+            index=p/'d2-original-approved/index.json'
+            original=b'{"original":1}\n'; digest=hashlib.sha256(original).hexdigest()
+            def write_hashes(report_hash=digest,index_hash=digest):
+                report.write_text(json.dumps({'originalInventorySha256':report_hash}))
+                index.write_text(json.dumps({'sourceInventorySha256':index_hash}))
+            def run():
+                return subprocess.run(['bash','-ec',gate],cwd=p,capture_output=True,timeout=10).returncode
+            source.write_bytes(original); write_hashes(); self.assertEqual(run(),0)
+            source.write_bytes(b'changed'); self.assertNotEqual(run(),0)
+            source.write_bytes(original); write_hashes(index_hash='f'*64); self.assertNotEqual(run(),0)
+            write_hashes(report_hash='f'*64); self.assertNotEqual(run(),0)
+            write_hashes(); source.unlink(); self.assertNotEqual(run(),0)
+            target=p/'target'; target.write_bytes(original); source.symlink_to(target); self.assertNotEqual(run(),0)
+            source.unlink(); source.write_bytes(b''); empty_hash=hashlib.sha256(b'').hexdigest()
+            write_hashes(empty_hash,empty_hash); self.assertNotEqual(run(),0)
