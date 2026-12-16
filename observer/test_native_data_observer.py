@@ -55,11 +55,19 @@ class NativeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'redirect'):
                 get_json('https://meteomartini.github.io/MID-Data/latest.json')
 
-    def test_no_periodic_scheduler_no_write_or_app_checkout(self):
-        for name in (WORKFLOW,'mid-ruc-observer-evidence-archive.yml'):
+    def test_exact_transferred_schedules_no_write_or_app_checkout(self):
+        expected={WORKFLOW:'3,18,33,48 * * * *',
+                  'mid-ruc-observer-evidence-archive.yml':'27 5 * * *'}
+        transferred=[]
+        for name,cron in expected.items():
             workflow=(ROOT/'.github/workflows'/name).read_text()
-            self.assertIn('workflow_dispatch:',workflow)
-            self.assertNotIn('\n  schedule:',workflow)
+            event_block=workflow.split('\non:\n',1)[1].split('\npermissions:',1)[0]
+            actual=[line for line in event_block.splitlines()
+                    if line.strip() and not line.lstrip().startswith('#')]
+            manual=['  workflow_dispatch:']
+            native=manual+['  schedule:',f"    - cron: '{cron}'"]
+            self.assertIn(actual,(manual,native))
+            transferred.append(actual==native)
             self.assertNotIn('workflow_run:',workflow)
             self.assertNotIn(': write',workflow)
             self.assertNotIn('repository: MeteoMartini/MID',workflow)
@@ -67,6 +75,8 @@ class NativeTests(unittest.TestCase):
             self.assertIn('github.ref_protected',workflow)
             self.assertIn('persist-credentials: false',workflow)
             self.assertIn('qualify_data_observer.sh',workflow)
+        self.assertEqual(transferred,[transferred[0]]*len(expected),
+                         'Both original observer schedules must transfer atomically')
 
     def test_exact_native_git_guard_and_wrong_inputs(self):
         repo=self.root/'repo'
