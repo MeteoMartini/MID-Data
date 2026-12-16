@@ -109,7 +109,7 @@ jobs:
           package-manager-cache: false
       - name: Prepare existing pinned Chromium and WebKit runtimes
         timeout-minutes: 10
-        run: node .mid/scripts/prepare-browser-runtimes.mjs
+        run: node tools/browser-runtime/scripts/prepare-browser-runtimes.mjs
       - name: Original public CORS and old-client browser readback without deployment
         timeout-minutes: 5
         run: node tools/verify_browser.mjs evidence/publication.json

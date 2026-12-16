@@ -1,0 +1,16 @@
+{
+  "schema": "mid.data.d2-candidate.v1",
+  "qualificationOnly": true,
+  "productionAuthority": false,
+  "workflow": ".github/workflows/d2-original-qualification.yml",
+  "artifact": "mid-data-d2-original-candidate-attested",
+  "scienceAuthority": "contracts/science-authority.json",
+  "provenance": {
+    "repository": "MeteoMartini/MID",
+    "sourceSha": "4ec28563f4770c996fdacb8871b5736099bbefb9",
+    "sourceTreeSha": "5c4c4507be9324704ef9e6608d758b7395284b02",
+    "approvalSourceBlobSha": "cb30f532de5fddd73bca9b17266f324c02d67bcf",
+    "consumerSourceBlobSha": "af65020d4380084dc38c8383485699fb7cc7866d"
+  },
+  "activationFence": "Independent real original 3-cycle 72-field attestation and exact consumer qualification required before a separate protected authority transfer. Existing App authority and rollback retained."
+}

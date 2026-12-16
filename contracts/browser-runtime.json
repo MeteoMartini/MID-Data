@@ -1,0 +1,11 @@
+{
+  "schema": "mid.data.browser-runtime.v1",
+  "originRepository": "MeteoMartini/MID",
+  "originCommit": "6c247e2e6770061af0ffb6751fb27f0aed0e8ce4",
+  "playwrightVersion": "1.56.1",
+  "files": {
+    "tools/browser-runtime/scripts/prepare-browser-runtimes.mjs": "c1f80e8029552fe4a577d31f228a59fadbd9cdfe",
+    "tools/browser-runtime/tools/ci/bounded-process.mjs": "9dea4a49e2aa911fdeefe8bdf0e01ed2089fa22b",
+    "tools/browser-runtime/tools/ci/browser-runtime-admission.mjs": "d2fa11e0bb40e4c6b63de6e0c1ec40f8e704407a"
+  }
+}
