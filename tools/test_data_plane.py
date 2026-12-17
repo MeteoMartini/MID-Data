@@ -285,14 +285,20 @@ class DataPlaneTests(unittest.TestCase):
         self.assertEqual(read.call_count, 3)
 
         unknown = Mock(return_value=b'unknown pointer')
-        with self.assertRaisesRegex(ValueError, 'unexpected public deployment root'):
+        with self.assertRaisesRegex(ValueError, 'unexpected public deployment root') as failure:
             plane.await_public_root(expected, fetch=unknown, sleeper=self.fail)
+        self.assertIn('expected='+expected['rootSha256'], str(failure.exception))
+        self.assertIn('predecessor='+expected['previousRootSha256'], str(failure.exception))
+        self.assertIn('observed='+plane.digest(b'unknown pointer'), str(failure.exception))
+        self.assertNotIn('unknown pointer', str(failure.exception))
         unknown.assert_called_once_with('latest.json')
 
         stuck = Mock(return_value=old)
         delays.clear()
-        with self.assertRaisesRegex(ValueError, 'did not become visible'):
+        with self.assertRaisesRegex(ValueError, 'did not become visible') as failure:
             plane.await_public_root(expected, fetch=stuck, sleeper=delays.append)
+        self.assertIn('expected='+expected['rootSha256'], str(failure.exception))
+        self.assertIn('observed='+expected['previousRootSha256'], str(failure.exception))
         self.assertEqual(sum(delays), 90)
         self.assertEqual(stuck.call_count, 7)
 
@@ -307,6 +313,25 @@ class DataPlaneTests(unittest.TestCase):
             root.write_bytes(plane.packed({**json.loads(exact), 'fastSnapshot': {'proofSha256': 'b'*64}}))
             with self.assertRaisesRegex(ValueError, 'unexpected public deployment root'):
                 plane.verify_public(proof)
+
+    def test_final_root_drift_reports_only_hashes_and_never_qualifies(self):
+        proof=self.stage();site=self.root/'site'
+        exact=(site/'latest.json').read_bytes()
+        proof.update(rootSha256=plane.digest(exact), previousRootSha256='a'*64)
+        for changed in (b'previous root bytes', b'other root bytes'):
+            reads=[]
+            def read(key,*_):
+                if key=='latest.json':
+                    reads.append(key)
+                    return exact if len(reads)==1 else changed
+                return (site/key).read_bytes()
+            with patch.object(plane,'read_public',side_effect=read):
+                with self.assertRaisesRegex(ValueError,'public pointer changed during readback') as failure:
+                    plane.verify_public(proof)
+            self.assertIn('expected='+plane.digest(exact), str(failure.exception))
+            self.assertIn('observed='+plane.digest(changed), str(failure.exception))
+            self.assertNotIn(changed.decode(), str(failure.exception))
+            self.assertEqual(len(reads),2)  # no retry or extra read
 
     def test_readonly_public_recovery_verifies_all_bytes_and_rejects_tampering(self):
         proof=self.stage();site=self.root/'site'
