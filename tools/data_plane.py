@@ -109,8 +109,8 @@ def await_public_root(expected, *, fetch, sleeper=time.sleep):
         if actual==target:
             return raw
         if actual!=predecessor:
-            raise ValueError('unexpected public deployment root')
-    raise ValueError('staged deployment root did not become visible')
+            raise ValueError(f'unexpected public deployment root: expected={target} predecessor={predecessor} observed={actual}')
+    raise ValueError(f'staged deployment root did not become visible: expected={target} predecessor={predecessor} observed={actual}')
 
 
 def verify_public(expected):
@@ -132,7 +132,9 @@ def verify_public(expected):
     # A pointer change during readback is not proof of this publication.
     from fast_plane import verify_public_fast
     fast=verify_public_fast(json.loads(previous[0]))
-    if read_public('latest.json')!=previous[0]:raise ValueError('public pointer changed during readback')
+    final_root=read_public('latest.json')
+    if final_root!=previous[0]:
+        raise ValueError(f'public pointer changed during readback: expected={digest(previous[0])} observed={digest(final_root)}')
     return {**fast,'snapshotSha256':expected['snapshotSha256'],'rootSha256':digest(previous[0]),'objects':len(rows),
             'verifiedPublicBytes':sum(r['bytes'] for r in rows),'deploymentRepeated':False}
 
