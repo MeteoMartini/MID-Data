@@ -27,9 +27,19 @@ class BrowserRuntimeOwnershipTests(unittest.TestCase):
     def test_both_consumers_share_data_owned_runtime(self):
         for name in ("publish.yml", "verify.yml"):
             text = (ROOT / ".github/workflows" / name).read_text()
-            self.assertEqual(text.count("node " + ENTRY), 1)
             self.assertNotIn(".mid/scripts/prepare-browser-runtimes.mjs", text)
-            self.assertIn("run: node tools/verify_browser.mjs", text)
+            if name == "verify.yml":
+                self.assertEqual(text.count("node " + ENTRY), 1)
+                self.assertIn("run: node tools/verify_browser.mjs", text)
+            else:
+                wrapper = (ROOT / "tools/browser_image_runtime.mjs").read_text()
+                self.assertEqual(wrapper.count("node " + ENTRY), 1)
+                self.assertEqual(wrapper.count("node tools/verify_browser.mjs publication.json"), 1)
+                self.assertEqual(text.count("run: node tools/browser_image_runtime.mjs prepare"), 1)
+                self.assertEqual(text.count("run: node tools/browser_image_runtime.mjs verify"), 1)
+                self.assertIn("timeout-minutes: 10", text)
+                self.assertIn("timeout-minutes: 5", text)
+                self.assertIn("path: browser-proof.json", text)
 
 if __name__ == "__main__":
     unittest.main()
