@@ -29,7 +29,7 @@ export function runtimeAdmission(actual){
 }
 function safePath(value){if(typeof value!=='string'||!isAbsolute(value)||/[\r\n,]/.test(value))throw Error('MID_DATA_BROWSER_PATH');return value;}
 export function dockerArgs({root,directory,uid,gid,verify=false,name}){
- [root,directory].forEach(safePath);if(!Number.isSafeInteger(uid)||uid<1||!Number.isSafeInteger(gid)||gid<1||!/^mid-data-browser-[a-z0-9-]+$/.test(name))throw Error('MID_DATA_BROWSER_USER');
+ [root,directory].forEach(safePath);if(!Number.isSafeInteger(uid)||uid<1||!Number.isSafeInteger(gid)||gid<1||!/^mid-data-browser-[a-zA-Z0-9-]+$/.test(name))throw Error('MID_DATA_BROWSER_USER');
  const args=['run','--rm','--name',name,'--platform','linux/amd64','--user',uid+':'+gid,'--read-only','--cap-drop=ALL','--security-opt=no-new-privileges','--pids-limit','512','--shm-size','1g','--tmpfs','/tmp:rw,mode=1777','--workdir','/work','--env','HOME=/home/mid','--env','XDG_CACHE_HOME=/home/mid/.cache','--env','MID_BROWSER_RUNTIME_PROFILE=qualified-immutable-v1','--mount','type=bind,src='+directory+'/home,dst=/home/mid','--mount','type=bind,src='+directory+'/out,dst=/work'];
  for(const path of ['tools','contracts','reference-reader',...(verify?['.mid','publication.json']:[])])args.push('--mount','type=bind,src='+root+'/'+path+',dst=/work/'+path+',readonly');
  const command=verify?'node tools/browser_image_runtime.mjs inside && node tools/verify_browser.mjs publication.json':'node tools/browser_image_runtime.mjs inside && node tools/browser-runtime/scripts/prepare-browser-runtimes.mjs';
@@ -48,6 +48,7 @@ async function execute(root,directory,ctx,verify){
  await inspect(directory);for(const path of ['tools','contracts','reference-reader',...(verify?['.mid','publication.json']:[])])await ordinary(join(root,path),path==='publication.json'?'file':'directory');
  if(verify){const p=spawnSync('git',['-C',join(root,'.mid'),'config','--local','--get-regexp','^(http\..*\.extraheader|credential\.)'],{encoding:'utf8',timeout:10000});if(p.error||p.status!==1||p.stdout)throw Error('MID_DATA_BROWSER_GIT_CREDENTIALS');}
  const name='mid-data-browser-'+ctx.runId+'-'+ctx.attempt+'-'+basename(directory).split('-').at(-1)+'-'+(verify?'verify':'prepare');
+ console.log(JSON.stringify({schema:'mid.data.browser-container.v1',uid:process.getuid(),gid:process.getgid(),name,verify,image:IMAGE,publicationAuthorized:false}));
  try{await runBounded(DOCKER,dockerArgs({root,directory,uid:process.getuid(),gid:process.getgid(),verify,name}),{timeoutMs:verify?270000:540000,env:dockerEnv(directory)});}
  finally{try{execFileSync(DOCKER,['rm','-f',name],{timeout:10000,stdio:'ignore',env:dockerEnv(directory)})}catch{}}
 }
