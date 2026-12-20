@@ -77,7 +77,7 @@ jobs:
             probe) test "$PUBLISH" = false ;;
             *) exit 1 ;;
           esac
-      - run: node --test tools/test_verify_browser.mjs tools/test_pages_artifact_readiness.mjs tools/cloudflare_watchdog/*.test.mjs
+      - run: node --test tools/test_verify_browser.mjs tools/test_pages_artifact_readiness.mjs tools/test_browser_image_runtime.mjs tools/cloudflare_watchdog/*.test.mjs
       - run: python3 -m unittest discover -s tools -p 'test_*.py' -v
       - name: Qualify native watchdog token against promoted App authority
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'chatgpt/') || startsWith(github.head_ref, 'codex/'))
@@ -99,6 +99,10 @@ jobs:
       - name: Native read-only observer qualification
         if: github.event_name == 'pull_request'
         run: python3 -m unittest discover -s observer -p 'test_*.py' -v
+      - name: Qualify immutable browser image with both original engines
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'chatgpt/') || startsWith(github.head_ref, 'codex/'))
+        timeout-minutes: 12
+        run: node tools/browser_image_runtime.mjs probe
   authority:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.authority_mode == 'dynamic' || (inputs.authority_mode == 'probe' && !inputs.publish))
     needs: tests
@@ -463,13 +467,16 @@ jobs:
           print(json.dumps(verify_public(json.load(open('publication.json')))))
           PY
       - name: Prepare existing pinned Chromium and WebKit runtimes
+        id: browser_runtime
         if: inputs.publish && (inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true')
         timeout-minutes: 10
-        run: node tools/browser-runtime/scripts/prepare-browser-runtimes.mjs
+        run: node tools/browser_image_runtime.mjs prepare
       - name: Shipped catalog reader, public CORS and old-client original bytes in real browsers
         if: inputs.publish && (inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true')
         timeout-minutes: 5
-        run: node tools/verify_browser.mjs publication.json
+        env:
+          MID_DATA_BROWSER_RUNTIME_DIR: ${{ steps.browser_runtime.outputs.runtime_dir }}
+        run: node tools/browser_image_runtime.mjs verify
       - name: Preserve original browser admission separately from deployment authority
         if: always() && inputs.publish && (inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -478,3 +485,8 @@ jobs:
           path: browser-proof.json
           if-no-files-found: warn
           retention-days: 7
+      - name: Remove only this run and attempt browser runtime
+        if: always() && steps.browser_runtime.outputs.runtime_dir != ''
+        env:
+          MID_DATA_BROWSER_RUNTIME_DIR: ${{ steps.browser_runtime.outputs.runtime_dir }}
+        run: node tools/browser_image_runtime.mjs cleanup
