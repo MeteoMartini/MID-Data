@@ -4,7 +4,7 @@ import json
 import unittest
 from copy import deepcopy
 from urllib.parse import urlsplit
-from handoff_qualification import DATA, OBSERVE, ARCHIVE, PUBLISH, REPO_ID, REPOSITORY, api_json, qualify, NoRedirect
+from handoff_qualification import DATA, OBSERVE, ARCHIVE, PUBLISH, REPO_ID, REPOSITORY, api_json, qualify, NoRedirect, run_inventory, inventory
 
 SHA='a'*40
 REPO={'id':REPO_ID,'full_name':REPOSITORY}
@@ -34,6 +34,58 @@ def fixture():
 
 
 class HandoffOriginalTests(unittest.TestCase):
+    def test_paginated_search_complete_and_bounded(self):
+        url=DATA+'/actions/workflows/452485916/runs?per_page=100'
+        for count in (0, 1, 100, 101, 200, 1000):
+            rows=[{'id':i} for i in range(count,0,-1)]
+            calls=[]
+            def get(address):
+                calls.append(address)
+                number=int(address.split('&page=')[-1]) if '&page=' in address else 1
+                return {'total_count':count,'workflow_runs':deepcopy(rows[(number-1)*100:number*100])}
+            self.assertEqual(run_inventory(get,url),rows)
+            self.assertEqual(len(calls),1 if count<=100 else (count+99)//100+1)
+        for count in (-1, True, 1001, '101', None):
+            calls=[]
+            def invalid(address):
+                calls.append(address)
+                return {'total_count':count,'workflow_runs':[]}
+            with self.assertRaises(ValueError):run_inventory(invalid,url)
+            self.assertEqual(calls,[url])
+
+    def test_paginated_search_rejects_partial_duplicate_and_drift(self):
+        url=DATA+'/actions/workflows/452485916/runs?per_page=100'
+        first={'total_count':101,'workflow_runs':[{'id':i} for i in range(101,1,-1)]}
+        second={'total_count':101,'workflow_runs':[{'id':1}]}
+        changed=deepcopy(first);changed['workflow_runs'][0]['run_attempt']=2
+        for bad in (
+            {'total_count':101,'workflow_runs':[]},
+            {'total_count':102,'workflow_runs':[{'id':1}]},
+            {'total_count':101,'workflow_runs':[{'id':2}]},
+            {'total_count':101,'workflow_runs':[None]},
+            {'total_count':101,'workflow_runs':[{'id':True}]},
+        ):
+            with self.assertRaises(ValueError):run_inventory(lambda a:deepcopy(bad if '&page=' in a else first),url)
+        for final in (changed, {'total_count':102,'workflow_runs':first['workflow_runs']}):
+            replies=iter((deepcopy(first),deepcopy(second),final))
+            with self.assertRaises(ValueError):run_inventory(lambda a:next(replies),url)
+        with self.assertRaises(ValueError):inventory({'total_count':101,'jobs':[{'id':i} for i in range(1,102)]},'jobs')
+
+    def test_qualification_finds_original_lanes_beyond_first_hundred(self):
+        f=fixture()
+        url=f'{DATA}/actions/workflows/{PUBLISH}/runs?head_sha={SHA}&branch=main&event=workflow_dispatch&status=success&per_page=100'
+        originals=deepcopy(f[url]['workflow_runs'])
+        rows=[]
+        for rid in range(1000,900,-1):
+            run=deepcopy(originals[0]);run['id']=rid;rows.append(run)
+            f[f'{DATA}/actions/runs/{rid}/attempts/2/jobs?per_page=100']={'total_count':0,'jobs':[]}
+        f[url]={'total_count':102,'workflow_runs':rows}
+        f[url+'&page=2']={'total_count':102,'workflow_runs':originals}
+        result=qualify(f.__getitem__,SHA)
+        self.assertEqual((result['dynamicFull']['runId'],result['dynamicFast']['runId']),(103,104))
+        self.assertIs(result['publicationAuthorized'],False)
+        self.assertIs(result['productionSloAuthorized'],False)
+
     def test_exact_native_manual_and_dynamic_full_fast_required(self):
         f=fixture(); result=qualify(f.__getitem__,SHA)
         self.assertEqual([result[k]['runId'] for k in ('manualObserver','manualArchive','dynamicFull','dynamicFast')],[101,102,103,104])

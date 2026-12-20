@@ -25,6 +25,18 @@ legacy run remains nonterminal. Before returning ready, the handoff verifies bot
 partial run inventory or state drift fail closed. No new credential, write permission, scheduler, new cadence or production publication is added; the observer job adds only existing-scoped Actions:read for authenticated evidence. A successful standby run is
 not an observation or substitute for proof of coverage.
 
+Workflow-run qualification reads complete pages of 100, up to GitHub's filtered
+search limit of 1,000 runs. Every page must retain the original total, expected
+length and unique valid IDs; duplicates across pages or a changed final
+first-page read fail closed without retry. A result above 1,000 remains HOLD
+and requires a separately reviewed discovery design. Job/artifact inventories
+and original run/attempt, lane, issuer, source, digest and expiry checks remain
+unchanged. This fixes the single-page discovery ceiling, not missing native
+qualification or production authority. Original failure 50552605486/1 (job
+155984841561) is retained. Local observer regression: 183 tests passed;
+native CI, protected merge/profile readmission and new exact-head manual and
+scheduled coverage remain separate requirements before operative acceptance.
+
 Before either legacy trigger is retired, independently verify exact protected
 native manual observer and archive artifacts, natural paired standby trigger
 evidence, source/profile admission and current original data freshness.

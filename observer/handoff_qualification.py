@@ -23,6 +23,8 @@ ARCHIVE = 455828505
 PUBLISH = 452485916
 SHA = re.compile(r'[a-f0-9]{40}')
 DIGEST = re.compile(r'sha256:[a-f0-9]{64}')
+# GitHub's filtered workflow-run search is bounded to 1,000 results.
+MAX_RUNS = 1000
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -77,9 +79,41 @@ def inventory(result, field):
     rows = result.get(field)
     n = result.get('total_count')
     if (not isinstance(rows,list) or type(n) is not int or n != len(rows)
-            or n > 100 or any(not positive(row.get('id')) for row in rows)
+            or n > 100 or any(not isinstance(row, dict) or not positive(row.get('id')) for row in rows)
             or len({row['id'] for row in rows}) != len(rows)):
         raise ValueError('observer qualification incomplete or duplicate '+field)
+    return rows
+
+
+def run_inventory(get, url):
+    """Complete bounded run search; never select from one truncated page.
+
+    Count, page sizes, IDs and the first page must remain consistent. New
+    successful runs during pagination cause HOLD, not a retry or admission.
+    Jobs/artifacts retain their separate strict single-page inventories.
+    """
+    first = get(url)
+    total = first.get('total_count')
+    if type(total) is not int or not 0 <= total <= MAX_RUNS:
+        raise ValueError('observer qualification workflow_runs search bound')
+    if total <= 100:
+        return inventory(first, 'workflow_runs')
+
+    def page(result, expected):
+        rows = result.get('workflow_runs')
+        if (result.get('total_count') != total or type(result.get('total_count')) is not int
+                or not isinstance(rows, list) or len(rows) != expected):
+            raise ValueError('observer qualification workflow_runs page drift')
+        # Reuse the original row/duplicate validator at each page boundary.
+        return inventory({'total_count': expected, 'workflow_runs': rows}, 'workflow_runs')
+
+    rows = list(page(first, 100))
+    for number in range(2, (total + 99) // 100 + 1):
+        rows.extend(page(get(url + f'&page={number}'), min(100, total - len(rows))))
+    if len({row['id'] for row in rows}) != total:
+        raise ValueError('observer qualification duplicate workflow_runs across pages')
+    if page(get(url), 100) != first['workflow_runs']:
+        raise ValueError('observer qualification workflow_runs first page drift')
     return rows
 
 
@@ -112,7 +146,7 @@ def successful_job(jobs, name, sha, run_id, attempt, step_names):
 
 def originals(get, workflow, path, sha):
     query=f'?head_sha={sha}&branch=main&event=workflow_dispatch&status=success&per_page=100'
-    rows=inventory(get(f'{DATA}/actions/workflows/{workflow}/runs'+query),'workflow_runs')
+    rows=run_inventory(get, f'{DATA}/actions/workflows/{workflow}/runs'+query)
     # We intentionally fail closed rather than silently choose from a partial inventory.
     for run in sorted(rows,key=lambda r:r['id'],reverse=True):
         rid,attempt=identity(run,workflow,path,sha)
