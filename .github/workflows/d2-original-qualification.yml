@@ -137,7 +137,11 @@ jobs:
           import os
           from pathlib import Path
           from d2.verify_attestation import verify_signed_release_index
-          print(verify_signed_release_index(Path('d2-original-approved/index.json'),os.environ['GITHUB_SHA'],bundle_file=Path('original-dwd-attestation-bundle.json')))
+          print(verify_signed_release_index(
+              Path('d2-original-approved/index.json'), os.environ['GITHUB_SHA'],
+              bundle_file=Path('original-dwd-attestation-bundle.json'),
+              run_id=int(os.environ['GITHUB_RUN_ID']),
+              run_attempt=int(os.environ['GITHUB_RUN_ATTEMPT'])))
           PYTHON
       - name: Revalidate protected Data source and approval after attestation
         env:
