@@ -98,3 +98,10 @@ failed job log. This is diagnostic evidence, not admission, recovery or a
 retry entitlement; no extra reads or retries are introduced.
 
 The promoted Fast selector runs unchanged. Its bounded final JSON report is validated separately from preceding DWD retry diagnostics, which are routed to stderr and retained as original evidence. Directory selection still grants neither GRIB nor publication admission; every scientific, issuer, byte, decoder and public browser gate remains required.
+
+The manual D2 candidate consumer requires the original GitHub CLI signature and
+transparency verification plus the same result's signed certificate: immutable
+repository/owner IDs, exact source/signer, protected Main workflow, GitHub-hosted
+manual event and caller-supplied run/attempt. Mutable provenance predicate fields
+cannot replace certificate extensions. This strengthens candidate qualification
+only; it neither activates a D2 production authority nor publishes data.
