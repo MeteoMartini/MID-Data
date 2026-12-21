@@ -91,6 +91,10 @@ root, including the Fast reference and issuer digest. It may wait through six
 fixed intervals totaling 90 seconds only while the exact previous root is
 served. An unknown root or an expired wait fails the readback. The original
 immutable manifests, all public objects and a final unchanged root are still
-required, followed by both browser engines. The check never deploys again.
+required, followed by both browser engines. The check never deploys again. Root-identity failures
+report only SHA-256 digests of the expected and observed pointer bytes (and
+the predecessor digest during the initial propagation wait) in the original
+failed job log. This is diagnostic evidence, not admission, recovery or a
+retry entitlement; no extra reads or retries are introduced.
 
 The promoted Fast selector runs unchanged. Its bounded final JSON report is validated separately from preceding DWD retry diagnostics, which are routed to stderr and retained as original evidence. Directory selection still grants neither GRIB nor publication admission; every scientific, issuer, byte, decoder and public browser gate remains required.

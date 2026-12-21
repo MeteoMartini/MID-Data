@@ -149,6 +149,12 @@ jobs:
           node tools/d2/qualify_authority.mjs d2-authority-after.json
           cmp d2-authority-before.json d2-authority-after.json
           test "$(jq -r .indexSha256 original-dwd-approval-report.json)" = "$(sha256sum d2-original-approved/index.json | cut -d' ' -f1)"
+          # Preserve the exact input inventory bound by the signed index, not only its derived report.
+          test -s d2-originals/inventory-input.json
+          test ! -L d2-originals/inventory-input.json
+          inventory_sha="$(sha256sum d2-originals/inventory-input.json | cut -d' ' -f1)"
+          test "$inventory_sha" = "$(jq -r .originalInventorySha256 original-dwd-approval-report.json)"
+          test "$inventory_sha" = "$(jq -r .sourceInventorySha256 d2-original-approved/index.json)"
       - name: Archive signed original D2 evidence, not deployed data
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -161,6 +167,7 @@ jobs:
             d2-original-approved/index.json
             original-dwd-approval-report.json
             original-dwd-domain-inventory.json
+            d2-originals/inventory-input.json
             original-dwd-slsa-verification.json
             original-dwd-attestation-bundle.json
             d2-authority-before.json
