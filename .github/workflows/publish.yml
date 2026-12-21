@@ -94,6 +94,12 @@ jobs:
           assert.equal(sourceBlob,'15d5e60a27039c35535f080c2c2b8c7d3a0ecf17');
           const {promotedWatchdogEnvironment}=await import(path);
           const result=await promotedWatchdogEnvironment(process.env);
+          const {publisherAuthorityGet,publisherProfileFromRestTree}=await import('./tools/cloudflare_watchdog/src/index.js');
+          const {inspectPublisherApproval}=await import('./tools/cloudflare_watchdog/src/publisher-authority.js');
+          const get=publisherAuthorityGet({...process.env,TRIGGER_SOURCE:'github-watchdog'});
+          const main=await get('/repos/MeteoMartini/MID-Data/branches/main');
+          const approval=await inspectPublisherApproval({get,sha:main.commit.sha,profileForTree:publisherProfileFromRestTree});
+          console.log(JSON.stringify({schema:'mid.watchdog.authenticated-read-qualification.v1',approval,dispatchAuthorized:false}));
           console.log(JSON.stringify({schema:'mid.watchdog.native-token-qualification.v1',sourceBlob,checkoutSha:process.env.GITHUB_SHA,runId:process.env.GITHUB_RUN_ID,runAttempt:process.env.GITHUB_RUN_ATTEMPT,publisherSha:result.GITHUB_PUBLISHER_SHA,signerSha:result.GITHUB_PUBLISHER_AUTHORITY_SIGNER_SHA,qualificationOnly:true,dispatchAuthorized:false}));
           JS
       - name: Native read-only observer qualification

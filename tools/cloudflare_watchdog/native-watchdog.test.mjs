@@ -1,8 +1,35 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {checkAndRecover, config} from './src/index.js';
+import {checkAndRecover, config, publisherAuthorityGet} from './src/index.js';
 
 const publisherSha = 'a'.repeat(40);
+test('native authority reads use the existing token only on fixed repository origins', async () => {
+ const original=globalThis.fetch,calls=[];
+ globalThis.fetch=async(url,options)=>{calls.push({url,options});return Response.json({ok:true})};
+ try {
+  const get=publisherAuthorityGet({GITHUB_TOKEN:'synthetic-only',TRIGGER_SOURCE:'github-watchdog'});
+  for(const path of ['/repos/MeteoMartini/MID/branches/mid-stable','/repos/MeteoMartini/MID-Data/commits/'+('a'.repeat(40))+'/check-runs?check_name=tests&per_page=100'])await get(path);
+  for(const call of calls){assert.equal(call.options.headers.Authorization,'Bearer synthetic-only');assert.equal(call.options.redirect,'error')}
+  await assert.rejects(get('https://example.com/repos/MeteoMartini/MID/branches/mid-stable'),/API boundary/);
+  assert.equal(calls.length,2);
+ } finally {globalThis.fetch=original}
+});
+
+test('Cloudflare dispatch credentials are never forwarded to public authority reads', async () => {
+ const original=globalThis.fetch;
+ globalThis.fetch=async(url,options)=>{assert.equal(options.headers.Authorization,undefined);return Response.json({ok:true})};
+ try {await publisherAuthorityGet({GITHUB_TOKEN:'synthetic-only',TRIGGER_SOURCE:'cloudflare-watchdog'})('/repos/MeteoMartini/MID/branches/mid-stable')}
+ finally {globalThis.fetch=original}
+});
+
+test('native authority denial remains terminal with no anonymous retry or dispatch', async () => {
+ const original=globalThis.fetch,calls=[];
+ globalThis.fetch=async(url,options)=>{calls.push({url,options});return new Response(null,{status:403})};
+ try {
+  await assert.rejects(publisherAuthorityGet({GITHUB_TOKEN:'synthetic-only',TRIGGER_SOURCE:'github-watchdog'})('/repos/MeteoMartini/MID/branches/mid-stable'),/HTTP 403/);
+  assert.equal(calls.length,1);assert.ok(calls.every(c=>!c.options.method||c.options.method==='GET'));
+ } finally {globalThis.fetch=original}
+});
 const env = {GITHUB_TOKEN: 'synthetic-only', GITHUB_PUBLISHER_SHA: publisherSha};
 const now = Date.parse('2026-12-14T20:00:00Z');
 const run = (lane, minutes, extra = {}) => ({

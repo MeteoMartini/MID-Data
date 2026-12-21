@@ -132,6 +132,20 @@ async function githubRequest(env, url, init = {}) {
   return response.json();
 }
 
+// Use only the already supplied native GitHub workflow token for its public
+// authority reads. Cloudflare's dispatch token stays on its existing boundary.
+// Denials remain terminal; never fall back anonymously or repeat a POST.
+export function publisherAuthorityGet(env) {
+ const headers={Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'MID-RUC-Authority-Readback'};
+ if(env.TRIGGER_SOURCE==='github-watchdog')Object.assign(headers,githubHeaders(env));
+ return async path=>{
+  const u=new URL(path,'https://api.github.com');
+  if(u.origin!=='https://api.github.com'||(!u.pathname.startsWith('/repos/MeteoMartini/MID-Data/')&&!u.pathname.startsWith('/repos/MeteoMartini/MID/')))throw Error('Publisher authority API boundary');
+  const r=await fetch(u.toString(),{redirect:'error',signal:AbortSignal.timeout(15000),headers});
+  if(!r.ok)throw Error('Publisher authority public readback HTTP '+r.status);return r.json();
+ };
+}
+
 export async function checkAndRecover(env, nowMs = Date.now()) {
   const cfg = config(env);
   const workflow = encodeURIComponent(cfg.workflow);
@@ -170,12 +184,7 @@ export async function checkAndRecover(env, nowMs = Date.now()) {
       if(dynamicProfile&&!dynamicApproved){
         // Public metadata only; existing token is not broadened. No anonymous
         // fallback for writes; if GitHub denies reads, fail closed before POST.
-        const publicGet=async path=>{
-          const u=new URL(path,'https://api.github.com');
-          if(u.origin!=='https://api.github.com'||(!u.pathname.startsWith('/repos/MeteoMartini/MID-Data/')&&!u.pathname.startsWith('/repos/MeteoMartini/MID/')))throw Error('Publisher authority API boundary');
-          const r=await fetch(u.toString(),{redirect:'error',signal:AbortSignal.timeout(15000),headers:{Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'MID-RUC-Authority-Readback'}});
-          if(!r.ok)throw Error('Publisher authority public readback HTTP '+r.status);return r.json();
-        };
+        const publicGet=publisherAuthorityGet(env);
         const stable=await publicGet('/repos/MeteoMartini/MID/branches/mid-stable');
         if(stable.protected!==true||!/^[a-f0-9]{40}$/.test(stable.commit?.sha??''))throw Error('Publisher authority protected app Stable');
         const raw=await publicGet('/repos/MeteoMartini/MID/contents/contracts/ruc-data-publisher.json?ref='+stable.commit.sha);
