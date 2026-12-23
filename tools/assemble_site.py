@@ -8,6 +8,7 @@ import sys
 import subprocess
 import re
 import tarfile
+import time
 from data_plane import LIMIT,archive_available,digest,inventory,packed,previous_pointer,read_public,stage
 from fast_plane import verify_fast_bytes,fast_objects,rollback_identity,fast_reference
 
@@ -25,10 +26,20 @@ def extract_archive(archive_dir,target):
             tar.extract(entry,target,filter='data')
 
 
+def await_archived_root(target,*,sleeper=time.sleep):
+    # Pages can briefly serve an older copy right after a deployment. Read again,
+    # but accept only the exact archived root; the publication lease is exclusive.
+    archived=(Path(target)/'latest.json').read_bytes()
+    for delay in (0,5,10,20,30):
+        if delay:sleeper(delay)
+        public=previous_pointer()
+        if public and public[0]==archived:return public
+    raise ValueError(f"archived/public full/Fast root drift: archived={digest(archived)} public={digest(public[0]) if public else None}")
+
+
 def baseline(archive_dir,target):
     target=Path(target);extract_archive(archive_dir,target)
-    public=previous_pointer()
-    if not public or (target/'latest.json').read_bytes()!=public[0]:raise ValueError('archived/public full/Fast root drift')
+    public=await_archived_root(target)
     raw=public[1];meta=public[2]
     for row in inventory(meta):
         file=target/row['key']

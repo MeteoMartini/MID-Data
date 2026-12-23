@@ -84,6 +84,10 @@ def read_public(key, limit=MAX_JSON, *, fetcher=None, sleeper=time.sleep):
                 if response.geturl().split('?')[0] != BASE+key:
                     raise ValueError('unexpected redirect')
                 data = response.read(limit+1)
+                # A bounded read returns a cut-off body without raising.
+                promised = response.headers.get('Content-Length') if response.headers else None
+                missing = min(int(promised or 0), limit+1)-len(data)
+                if missing > 0:raise http.client.IncompleteRead(data, missing)
             break
         except urllib.error.HTTPError as error:
             if error.code not in (429,500,502,503,504) or attempt==3:raise
