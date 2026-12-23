@@ -59,6 +59,21 @@ export function decideRecovery(runs, nowMs, staleMinutes = 42, cooldownMinutes =
   };
 }
 
+// A producer can succeed while its publication fails; the public data then age
+// although the producer looks fresh. A later producer start supersedes the
+// failure, so each failed publication causes at most one recovery.
+export function decidePublicationRecovery(decision, producers, publications, nowMs, cooldownMinutes = 18) {
+  if (decision.reason !== 'fresh-run') return decision;
+  const newest = list => [...list].sort((a,b)=>runTimeMs(b)-runTimeMs(a))[0];
+  const publication = newest(publications), producer = newest(producers);
+  if (!publication || ACTIVE_STATUSES.has(publication.status) || !FAILED_CONCLUSIONS.has(String(publication.conclusion ?? '')))return decision;
+  if (runTimeMs(producer) > runTimeMs(publication)) return decision;
+  if (producers.some(run => run.event === 'workflow_dispatch' && nowMs-runTimeMs(run) < cooldownMinutes*60_000)) {
+    return {action: 'noop', reason: 'dispatch-cooldown', run: publication};
+  }
+  return {action: 'dispatch', reason: 'latest-publication-failed', run: publication};
+}
+
 // Authenticated GitHub REST root inventory. Same canonical profile as the
 // application-side proof verifier; no generic repository/ref allowlist.
 export async function publisherProfileFromRestTree(tree){
@@ -154,6 +169,8 @@ export async function checkAndRecover(env, nowMs = Date.now()) {
   const payload = await githubRequest(env, runsUrl);
   if (!Array.isArray(payload?.workflow_runs)) throw new Error('Invalid RUC run list');
   const root = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}`;
+  const published = await githubRequest(env, `${root}/actions/workflows/publish.yml/runs?branch=${branch}&event=workflow_dispatch&per_page=30`);
+  if (!Array.isArray(published?.workflow_runs)) throw new Error('Invalid RUC publication list');
   const current = await githubRequest(env, `${root}/branches/main`);
   const effectiveSha=current.commit?.sha;
   if (current.protected !== true || !/^[a-f0-9]{40}$/.test(effectiveSha??''))throw Error('MID-Data publisher drift; watchdog recovery held');
@@ -179,7 +196,13 @@ export async function checkAndRecover(env, nowMs = Date.now()) {
       && run.head_branch === 'main' && run.path === '.github/workflows/produce.yml'
       && run.head_repository?.full_name === 'MeteoMartini/MID-Data'
       && run.display_title === `MID native RUC ${lane}`);
-    const decision = decideRecovery(original, nowMs, cfg.staleMinutes, cfg.cooldownMinutes);
+    const publications = published.workflow_runs.filter(run => run.head_sha === effectiveSha
+      && run.head_branch === 'main' && run.path === '.github/workflows/publish.yml'
+      && run.head_repository?.full_name === 'MeteoMartini/MID-Data'
+      && run.display_title === `MID independent RUC data ${lane}`);
+    const decision = decidePublicationRecovery(
+      decideRecovery(original, nowMs, cfg.staleMinutes, cfg.cooldownMinutes),
+      original, publications, nowMs, cfg.cooldownMinutes);
     if (decision.action === 'dispatch') {
       if(dynamicProfile&&!dynamicApproved){
         // Public metadata only; existing token is not broadened. No anonymous

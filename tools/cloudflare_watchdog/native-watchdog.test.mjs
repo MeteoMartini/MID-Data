@@ -42,7 +42,7 @@ const run = (lane, minutes, extra = {}) => ({
   status: 'completed', conclusion: 'success', event: 'schedule', ...extra
 });
 
-async function observe(rows, {mainSha = publisherSha, protectedMain = true} = {}) {
+async function observe(rows, {mainSha = publisherSha, protectedMain = true, publications = []} = {}) {
   const calls = [];
   const original = globalThis.fetch;
   globalThis.fetch = async (url, options) => {
@@ -52,6 +52,7 @@ async function observe(rows, {mainSha = publisherSha, protectedMain = true} = {}
       return Response.json({protected: protectedMain, commit: {sha: mainSha}});
     }
     if (url.endsWith('/dispatches')) return new Response(null, {status: 204});
+    if (url.includes('/workflows/publish.yml/')) return Response.json({workflow_runs: publications});
     return Response.json({workflow_runs: rows});
   };
   try {
@@ -87,6 +88,24 @@ test('an original explicit dispatch retains the existing cooldown', async () => 
   ]);
   assert.equal(decisions[0].reason, 'dispatch-cooldown');
   assert.equal(decisions[0].dispatched, false);
+});
+
+test('a failed publication after a fresh producer is recovered once in its own lane', async () => {
+  const publication = (minutes, extra = {}) => run('full', minutes, {
+    display_title: 'MID independent RUC data full', path: '.github/workflows/publish.yml',
+    event: 'workflow_dispatch', conclusion: 'failure', ...extra});
+  // 51412986718 failed 25 minutes after its producer start; recovery took 42 minutes.
+  const producers = [run('full', 28), run('fast', 5)];
+  const lanes = async (rows, publications) => (await observe(rows, {publications})).decisions.map(d => [d.reason, d.dispatched]);
+  assert.deepEqual(await lanes(producers, [publication(3)]), [['latest-publication-failed', true], ['fresh-run', false]]);
+  for (const publications of [[publication(3, {conclusion: 'success'})], [publication(1, {status: 'in_progress', conclusion: null}), publication(3)],
+    [publication(2, {conclusion: 'success'}), publication(3)], [publication(3, {head_sha: 'b'.repeat(40)})],
+    [publication(3, {display_title: 'MID independent RUC data'})], [publication(3, {path: '.github/workflows/other.yml'})]]) {
+    assert.deepEqual(await lanes(producers, publications), [['fresh-run', false], ['fresh-run', false]]);
+  }
+  assert.deepEqual((await lanes([run('full', 2), run('fast', 5)], [publication(3)]))[0], ['fresh-run', false]);
+  assert.deepEqual((await lanes([run('full', 1, {status: 'in_progress', conclusion: null}), run('fast', 5)], [publication(3)]))[0], ['active-run', false]);
+  assert.deepEqual((await lanes([run('full', 10, {event: 'workflow_dispatch'}), run('fast', 5)], [publication(3)]))[0], ['dispatch-cooldown', false]);
 });
 
 test('publisher drift and unprotected Main stop before any dispatch', async () => {

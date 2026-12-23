@@ -7,7 +7,16 @@ set -euo pipefail
 python tools/ruc/timed_command.py download-tests -- python tools/ruc/test_fetch_resilience.py
 
 # Neuesten vollständigen RUC/RUC-EPS-Lauf laden und dekodieren
-python tools/ruc/timed_command.py --timeout 3000 core-download-decode -- python tools/ruc/fetch_and_build_ruc.py --output .ruc-out
+# A new run is often advertised minutes before its last ensemble member. If every
+# newer candidate is rejected within five minutes, try once more after a pause;
+# an older run is never calculated in its place.
+build() { python tools/ruc/timed_command.py --timeout 3000 core-download-decode -- python tools/ruc/fetch_and_build_ruc.py --output .ruc-out --candidate-count "${CANDIDATE_COUNT:-4}"; }
+if ! build; then
+  if [ "$SECONDS" -ge 300 ]; then exit 1; fi
+  echo 'Full: no complete newer DWD run yet; one further attempt in 5 minutes'
+  sleep 300
+  build
+fi
 
 # RUC-Wire- und Pages-Free-Profil prüfen
 python tools/ruc/timed_command.py strict-health-tests -- python tools/ruc/test_ruc_health_check.py

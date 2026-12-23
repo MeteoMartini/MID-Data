@@ -106,11 +106,17 @@ manual event and caller-supplied run/attempt. Mutable provenance predicate field
 cannot replace certificate extensions. This strengthens candidate qualification
 only; it neither activates a D2 production authority nor publishes data.
 
-Before a scheduled Full calculation the producer checks whether the previous
-Full original is still being published. If DWD offers nothing newer, it waits at
-most 15 minutes for that publication and then runs the promoted freshness guard
-again. A failed publication is therefore recalculated at once; a successful one
-is not calculated twice. Unverifiable evidence keeps the guard's first decision.
+Before a scheduled Full calculation the producer plans which model runs are
+newer than the published one, or than an original that is sealed and still being
+published. Only those runs are candidates; a known run is never calculated
+again. If DWD offers nothing newer, the producer waits for the running
+publication, rereads the promoted freshness guard every three minutes and ends
+without a calculation after about 20 minutes. A failed publication is therefore
+recalculated at once. If all newer runs are rejected within five minutes, for
+example because an ensemble member is still missing, one further attempt follows
+after five minutes. Unverifiable evidence keeps the guard's decision and the
+builder's original range. The watchdog also recovers a lane whose latest
+publication failed, at most once per failure.
 A baseline whose public root still shows an older copy is read again for at most
 65 seconds; only the exact archived root is accepted.
 

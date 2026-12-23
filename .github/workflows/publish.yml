@@ -1,4 +1,5 @@
 name: MID independent RUC data
+run-name: MID independent RUC data ${{ inputs.lane || 'tests' }}
 on:
   workflow_dispatch:
     inputs:
