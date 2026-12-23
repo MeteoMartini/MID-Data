@@ -359,8 +359,8 @@ class DataPlaneTests(unittest.TestCase):
             plane.await_public_root(expected, fetch=stuck, sleeper=delays.append)
         self.assertIn('expected='+expected['rootSha256'], str(failure.exception))
         self.assertIn('observed='+expected['previousRootSha256'], str(failure.exception))
-        self.assertEqual(sum(delays), 90)
-        self.assertEqual(stuck.call_count, 7)
+        self.assertEqual(sum(delays), 300)
+        self.assertEqual(stuck.call_count, 14)
 
     def test_public_root_readback_binds_full_and_fast_pointer_bytes(self):
         proof = self.stage()

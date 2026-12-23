@@ -87,8 +87,8 @@ complete archived Full/Fast pointer must match the live root before and after
 assembly, so changed or ambiguous public state remains blocked.
 
 After deployment, the public readback compares the complete root to the staged
-root, including the Fast reference and issuer digest. It may wait through six
-fixed intervals totaling 90 seconds only while the exact previous root is
+root, including the Fast reference and issuer digest. It may wait through
+fixed intervals totaling 300 seconds only while the exact previous root is
 served. An unknown root or an expired wait fails the readback. The original
 immutable manifests, all public objects and a final unchanged root are still
 required, followed by both browser engines. The check never deploys again. Root-identity failures
