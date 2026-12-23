@@ -4,7 +4,9 @@ import hashlib
 import http.client
 import json
 from pathlib import Path
+import socket
 import tempfile
+import threading
 import urllib.error
 import unittest
 from unittest.mock import Mock, patch
@@ -253,6 +255,7 @@ class DataPlaneTests(unittest.TestCase):
     def test_transient_public_reads_retry_bounded_and_permission_errors_do_not(self):
         calls=[];delays=[]
         class Response:
+            headers={}
             def __enter__(self):return self
             def __exit__(self,*args):pass
             def geturl(self):return plane.BASE+'latest.json'
@@ -273,6 +276,7 @@ class DataPlaneTests(unittest.TestCase):
 
     def test_dropped_public_connections_retry_bounded_without_accepting_partial_bytes(self):
         class Response:
+            headers={}
             def __init__(self,url,body):self.url,self.body=url,body
             def __enter__(self):return self
             def __exit__(self,*_):return False
@@ -298,6 +302,33 @@ class DataPlaneTests(unittest.TestCase):
                 with self.assertRaises((ConnectionError,http.client.IncompleteRead)):
                     plane.read_public('latest.json',fetcher=persistent,sleeper=delays.append)
                 self.assertEqual((len(calls),len(delays)),(4,3))
+
+    def test_silently_truncated_public_body_is_retried_and_never_returned(self):
+        # http.client reports a short body only for unbounded reads.
+        full=b'x'*1000
+        def server(cuts):
+            listener=socket.create_server(('127.0.0.1',0));self.addCleanup(listener.close)
+            def serve():
+                for cut in cuts:
+                    connection,_=listener.accept()
+                    with connection:
+                        connection.recv(4096)
+                        connection.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n'+full[:cut])
+            threading.Thread(target=serve,daemon=True).start()
+            return f'http://127.0.0.1:{listener.getsockname()[1]}/'
+        direct=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        def fetch(request,timeout):return direct.open(request,timeout=timeout)
+        for cuts,limit in (((400,1000),1000),((1000,),1000)):
+            delays=[]
+            with patch.object(plane,'BASE',server(cuts)):
+                self.assertEqual(plane.read_public('latest.json',limit,fetcher=fetch,sleeper=delays.append),full)
+            self.assertEqual(len(delays),len(cuts)-1)
+        delays=[]
+        with patch.object(plane,'BASE',server((400,)*4)),self.assertRaises(http.client.IncompleteRead):
+            plane.read_public('latest.json',1000,fetcher=fetch,sleeper=delays.append)
+        self.assertEqual(len(delays),3)
+        with patch.object(plane,'BASE',server((1000,))),self.assertRaisesRegex(ValueError,'exceeds descriptor'):
+            plane.read_public('latest.json',10,fetcher=fetch)
 
     def test_fast_public_readback_is_bound_to_exact_staged_identity(self):
         proof=self.stage();site=self.root/'site';proof['fastSha256']='a'*64
