@@ -106,8 +106,9 @@ def await_public_root(expected, *, fetch, sleeper=time.sleep):
     if not SHA.fullmatch(str(target)) or not SHA.fullmatch(str(predecessor)):
         raise ValueError('invalid staged or previous root identity')
     # Pages can briefly serve the exact pre-deployment root after GitHub reports
-    # deployment success. An unknown root must never count as propagation.
-    for delay in (0, 2, 4, 8, 16, 30, 30):
+    # deployment success, observed for more than 90 seconds (50850466219,
+    # 51458799744). An unknown root must never count as propagation.
+    for delay in (0, 2, 4, 8, 16, *[30]*9):
         if delay:
             sleeper(delay)
         raw=fetch('latest.json')
