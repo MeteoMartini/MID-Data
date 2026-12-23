@@ -1,6 +1,7 @@
 import copy
 import datetime as dt
 import hashlib
+import http.client
 import json
 from pathlib import Path
 import tempfile
@@ -269,6 +270,34 @@ class DataPlaneTests(unittest.TestCase):
                 raise urllib.error.HTTPError(request.full_url,status,'failure',{},None)
             with self.assertRaises(urllib.error.HTTPError):plane.read_public('latest.json',fetcher=fail,sleeper=delays.append)
             self.assertEqual(len(calls),attempts);self.assertEqual(len(delays),attempts-1)
+
+    def test_dropped_public_connections_retry_bounded_without_accepting_partial_bytes(self):
+        class Response:
+            def __init__(self,url,body):self.url,self.body=url,body
+            def __enter__(self):return self
+            def __exit__(self,*_):return False
+            def geturl(self):return self.url
+            def read(self,_limit):
+                if isinstance(self.body,Exception):raise self.body
+                return self.body
+        def disconnected(_request):raise http.client.RemoteDisconnected('closed without response')
+        def reset(_request):raise ConnectionResetError('reset by peer')
+        def truncated(request):return Response(request.full_url,http.client.IncompleteRead(b'partial',9))
+        for failure in (disconnected,reset,truncated):
+            with self.subTest(failure=failure.__name__,outcome='recovers'):
+                calls=[];delays=[]
+                def eventually(request,timeout):
+                    calls.append(timeout)
+                    return failure(request) if len(calls)<3 else Response(request.full_url,b'{}')
+                self.assertEqual(plane.read_public('latest.json',fetcher=eventually,sleeper=delays.append),b'{}')
+                self.assertEqual((len(calls),len(delays)),(3,2))
+            with self.subTest(failure=failure.__name__,outcome='exhausted'):
+                calls=[];delays=[]
+                def persistent(request,timeout):
+                    calls.append(timeout);return failure(request)
+                with self.assertRaises((ConnectionError,http.client.IncompleteRead)):
+                    plane.read_public('latest.json',fetcher=persistent,sleeper=delays.append)
+                self.assertEqual((len(calls),len(delays)),(4,3))
 
     def test_fast_public_readback_is_bound_to_exact_staged_identity(self):
         proof=self.stage();site=self.root/'site';proof['fastSha256']='a'*64

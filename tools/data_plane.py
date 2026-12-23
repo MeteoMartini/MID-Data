@@ -10,6 +10,7 @@ import argparse
 import concurrent.futures
 import datetime as dt
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -86,7 +87,8 @@ def read_public(key, limit=MAX_JSON, *, fetcher=None, sleeper=time.sleep):
             break
         except urllib.error.HTTPError as error:
             if error.code not in (429,500,502,503,504) or attempt==3:raise
-        except (urllib.error.URLError,TimeoutError):
+        # urllib wraps connect failures only; drops while answering surface raw.
+        except (urllib.error.URLError,TimeoutError,ConnectionError,http.client.IncompleteRead):
             if attempt==3:raise
         sleeper(2**attempt+(int(digest(key.encode())[:4],16)%250)/1000)
     if len(data) > limit:
