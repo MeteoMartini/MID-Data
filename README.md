@@ -105,3 +105,11 @@ repository/owner IDs, exact source/signer, protected Main workflow, GitHub-hoste
 manual event and caller-supplied run/attempt. Mutable provenance predicate fields
 cannot replace certificate extensions. This strengthens candidate qualification
 only; it neither activates a D2 production authority nor publishes data.
+
+Before a scheduled Full calculation the producer checks whether the previous
+Full original is still being published. If DWD offers nothing newer, it waits at
+most 15 minutes for that publication and then runs the promoted freshness guard
+again. A failed publication is therefore recalculated at once; a successful one
+is not calculated twice. Unverifiable evidence keeps the guard's first decision.
+A baseline whose public root still shows an older copy is read again for at most
+65 seconds; only the exact archived root is accepted.
