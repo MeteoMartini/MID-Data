@@ -191,6 +191,11 @@ export async function checkAndRecover(env, nowMs = Date.now()) {
   const runs = await discardStaleUnstartedRuns(payload.workflow_runs, nowMs, cfg.staleMinutes, id=>githubRequest(env, `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/actions/runs/${id}/jobs?filter=latest&per_page=1`));
   const decisions = [];
   let dynamicApproved=false;
+  // Anonymous authority reads from Cloudflare's shared addresses regularly hit
+  // GitHub's rate limit (HTTP 403). Start the existing GitHub watchdog instead:
+  // it repeats this decision and the full authority check with its own token.
+  const delegate = Boolean(dynamicProfile) && cfg.triggerSource === 'cloudflare-watchdog';
+  let delegated = false;
   for (const lane of ['full', 'fast']) {
     const original = runs.filter(run => run.head_sha === effectiveSha
       && run.head_branch === 'main' && run.path === '.github/workflows/produce.yml'
@@ -203,7 +208,15 @@ export async function checkAndRecover(env, nowMs = Date.now()) {
     const decision = decidePublicationRecovery(
       decideRecovery(original, nowMs, cfg.staleMinutes, cfg.cooldownMinutes),
       original, publications, nowMs, cfg.cooldownMinutes);
-    if (decision.action === 'dispatch') {
+    if (decision.action === 'dispatch' && delegate) {
+      if (!delegated) {
+        await githubRequest(env, `${root}/actions/workflows/mid-ruc-schedule-watchdog.yml/dispatches`, {
+          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ref: cfg.ref})
+        });
+        delegated = true;
+        console.warn(`MID-Data GitHub watchdog started (${lane}: ${decision.reason})`);
+      }
+    } else if (decision.action === 'dispatch') {
       if(dynamicProfile&&!dynamicApproved){
         // Public metadata only; existing token is not broadened. No anonymous
         // fallback for writes; if GitHub denies reads, fail closed before POST.
@@ -229,7 +242,7 @@ export async function checkAndRecover(env, nowMs = Date.now()) {
       });
       console.warn(`MID-Data ${lane} recovery dispatched (${decision.reason})`);
     }
-    decisions.push({lane, ...decision, dispatched: decision.action === 'dispatch'});
+    decisions.push({lane, ...decision, dispatched: decision.action === 'dispatch' && !delegate, delegated: decision.action === 'dispatch' && delegate});
   }
   return decisions;
 }

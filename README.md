@@ -126,3 +126,9 @@ accepted: the exact lock entries of every package reachable from the decoder
 sources, including nested dependencies, and all fingerprinted sources must be
 unchanged. Unresolvable imports, new packages or any decoder change still stop
 the publication. The accepted packages are recorded in `decoder-fence.json`.
+
+The external Cloudflare watchdog no longer reads the publisher authority
+anonymously, because GitHub regularly refused those reads with HTTP 403. If a
+lane needs recovery it starts the GitHub watchdog workflow, which repeats the
+decision and the complete authority check with its own token. A changed Worker
+takes effect only after its separate deployment.
