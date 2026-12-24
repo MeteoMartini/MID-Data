@@ -393,6 +393,25 @@ class DataPlaneTests(unittest.TestCase):
             self.assertNotIn(changed.decode(), str(failure.exception))
             self.assertEqual(len(reads),2)  # no retry or extra read
 
+    def test_final_root_waits_only_for_a_stale_exact_predecessor(self):
+        proof=self.stage();site=self.root/'site'
+        exact=(site/'latest.json').read_bytes();old=b'exact predecessor'
+        proof.update(rootSha256=plane.digest(exact), previousRootSha256=plane.digest(old))
+        def run(roots):
+            reads=iter(roots)
+            def read(key,*_):
+                return next(reads) if key=='latest.json' else (site/key).read_bytes()
+            waiter=plane.await_public_root
+            with patch.object(plane,'read_public',side_effect=read), \
+                 patch.object(plane,'await_public_root',side_effect=lambda expected,*,fetch:
+                              waiter(expected,fetch=fetch,sleeper=lambda _:None)):
+                return plane.verify_public(proof)
+        self.assertEqual(run([exact,old,old,exact])['rootSha256'],plane.digest(exact))
+        with self.assertRaisesRegex(ValueError,'unexpected public deployment root'):
+            run([exact,old,b'third root'])
+        with self.assertRaisesRegex(ValueError,'did not become visible'):
+            run([exact,*[old]*15])
+
     def test_readonly_public_recovery_verifies_all_bytes_and_rejects_tampering(self):
         proof=self.stage();site=self.root/'site'
         with patch.object(plane,'read_public',side_effect=lambda key,*_: (site/key).read_bytes()):

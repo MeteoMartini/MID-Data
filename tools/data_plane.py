@@ -140,6 +140,10 @@ def verify_public(expected):
     from fast_plane import verify_public_fast
     fast=verify_public_fast(json.loads(previous[0]))
     final_root=read_public('latest.json')
+    # A Pages edge can fall back to the exact predecessor after serving the new
+    # root (51472593476). Wait for the staged bytes; any other root still fails.
+    if final_root!=previous[0] and digest(final_root)==expected.get('previousRootSha256'):
+        final_root=await_public_root(expected, fetch=read_public)
     if final_root!=previous[0]:
         raise ValueError(f'public pointer changed during readback: expected={digest(previous[0])} observed={digest(final_root)}')
     return {**fast,'snapshotSha256':expected['snapshotSha256'],'rootSha256':digest(previous[0]),'objects':len(rows),
