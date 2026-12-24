@@ -1,11 +1,14 @@
-"""Duplicate Full calculation: real 22/23 December timelines and fail-open limits."""
+"""Full planning: real 22/23 December timelines and fail-open limits."""
 import hashlib
 import io
 import json
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 import zipfile
 
-import inflight_full as gate
+import full_plan as gate
 
 SHA = 'a' * 40
 NOW = '2026-12-23T00:05:14Z'
@@ -93,24 +96,73 @@ class InflightTest(unittest.TestCase):
         for listing in (True, None):
             self.assertFalse(gate.would_repeat(newer, seen, lambda _, value=listing: value))
 
-    def test_wait_ends_with_the_publication_and_is_bounded(self):
-        states = iter(['queued', 'in_progress', 'completed'])
-        delays = []
-        def get(_):
-            return {**self.publication, 'status': next(states)}
-        self.assertTrue(gate.await_publication(get, 9, sleeper=delays.append))
-        self.assertEqual(delays, [20, 20])
-        delays = []
-        self.assertFalse(gate.await_publication(lambda _: self.publication, 9, sleeper=delays.append))
-        self.assertEqual(sum(delays), 900)
+    def run_plan(self, guards, active, observed='2026-12-23T20:00', listing=lambda _: False):
+        """Replay guard answers and publication states; the last value repeats."""
+        guards, states, delays = list(guards), list(active), []
+        take = lambda values: values.pop(0) if len(values) > 1 else values[0]
+        result = gate.plan(
+            lambda: dict(zip(('should_run', 'dwd_run', 'published_run'), take(guards))),
+            observed and {'run': observed, 'publicationRunId': 9},
+            lambda _: take(states), listing, sleeper=delays.append)
+        return result, sum(delays)
 
-    def test_producer_reads_the_guard_again_after_waiting_and_fails_open(self):
-        text = (gate.ROOT / '.github/workflows/produce.yml').read_text()
-        step = text.split('- name: Check public Full freshness before DWD download')[1].split('\n      - name:')[0]
-        self.assertLess(step.index('inflight_full.py observe'), step.index('guard "$first"'))
-        self.assertIn("|| echo null > \"$RUNNER_TEMP/inflight.json\"", step)
-        self.assertRegex(step, r'if python \.\./tools/inflight_full\.py await .*; then\s+guard "\$GITHUB_OUTPUT"\s+else\s+cat "\$first" >> "\$GITHUB_OUTPUT"')
+    def test_sealed_run_is_never_calculated_again_when_publication_is_slow(self):
+        # 51439732500: the publication ended one minute after the former 15 minutes.
+        result, waited = self.run_plan(
+            [('true', '2026-12-23T20:00', '2026-12-23T19:00')] * 6 + [('false', '2026-12-23T20:00', '2026-12-23T20:00')],
+            [True] * 52 + [False])
+        self.assertEqual((result['should_run'], waited > 900), ('false', True))
+        result, waited = self.run_plan([('true', '2026-12-23T20:00', '2026-12-23T19:00')], [True])
+        self.assertEqual((result['should_run'], waited), ('false', 1260))
+        self.assertIn('keine doppelte Berechnung', result['reason'])
 
+    def test_newer_complete_run_ends_the_wait_and_excludes_the_sealed_run(self):
+        result, waited = self.run_plan(
+            [('true', '2026-12-23T20:00', '2026-12-23T19:00'), ('true', '2026-12-23T21:00', '2026-12-23T19:00')],
+            [True], listing=lambda _: True)
+        self.assertEqual((result['should_run'], result['candidate_count'], waited), ('true', '1', 180))
+
+    def test_failed_publication_is_calculated_at_once(self):
+        result, waited = self.run_plan([('true', '2026-12-23T20:00', '2026-12-23T19:00')], [True, True, False])
+        self.assertEqual((result['should_run'], result['candidate_count'], waited), ('true', '1', 40))
+
+    def test_published_run_is_never_a_fallback_candidate(self):
+        # 51407961154: 18Z incomplete, so the published 17Z was calculated again.
+        result, _ = self.run_plan([('true', '2026-12-23T18:00', '2026-12-23T17:00')], [False], observed=None)
+        self.assertEqual(result['candidate_count'], '1')
+        for dwd, published, expected in (('T20:00', 'T17:00', 3), ('T20:00', 'T10:00', 4),
+                                         ('T20:00', 'T20:00', 4), ('T19:00', 'T20:00', 4)):
+            day = '2026-12-23'
+            with self.subTest(dwd=dwd, published=published):
+                self.assertEqual(gate.newer_candidates({'dwd_run': day + dwd}, day + published), expected)
+        for dwd, published in (('', '2026-12-23T17:00'), ('2026-12-23T17:00', ''), ('bad', 'bad')):
+            self.assertEqual(gate.newer_candidates({'dwd_run': dwd}, published), 4)
+
+    def test_unavailable_evidence_keeps_the_guard_decision_visibly(self):
+        def broken():
+            raise OSError('unavailable')
+        self.assertIsNone(gate.attempt(broken, None))
+
+    def test_builder_receives_only_the_planned_range(self):
+        workflow = (gate.ROOT / '.github/workflows/produce.yml').read_text()
+        self.assertIn('python ../tools/full_plan.py --pages-base', workflow)
+        self.assertIn('CANDIDATE_COUNT: ${{ steps.freshness.outputs.candidate_count }}', workflow)
+
+    def test_builder_is_tried_twice_only_after_an_early_rejection(self):
+        script = (gate.ROOT / 'tools/produce_full.sh').read_text()
+        block = script[script.index('build() {'):script.index('# RUC-Wire')]
+        for name, elapsed, codes, expected in (('ready', 0, '0', (0, 1)), ('late member', 60, '1 0', (0, 2)),
+                                               ('still incomplete', 60, '1 1', (1, 2)), ('late failure', 900, '1 0', (1, 1))):
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                (root / 'codes').write_text('\n'.join(codes.split()) + '\n')
+                (root / 'python').write_text('#!/bin/bash\necho "$*" >> calls\ncode=$(sed -n 1p codes); sed -i 1d codes; exit "$code"\n')
+                (root / 'python').chmod(0o755)
+                done = subprocess.run(['bash', '-c', f'set -euo pipefail\nsleep() {{ :; }}\nSECONDS={elapsed}\n{block}'],
+                                      cwd=root, env={'PATH': f'{root}:/usr/bin:/bin', 'CANDIDATE_COUNT': '1'}, capture_output=True)
+                calls = (root / 'calls').read_text().splitlines()
+                self.assertEqual((done.returncode, len(calls)), expected)
+                self.assertTrue(all(call.endswith('--output .ruc-out --candidate-count 1') for call in calls))
 
 if __name__ == '__main__':
     unittest.main()

@@ -120,21 +120,14 @@ jobs:
           if [ "$FORCE" = true ]; then
             echo 'should_run=true' >> "$GITHUB_OUTPUT"
           else
-            guard() { python tools/ruc/check_ruc_schedule_guard.py --pages-base https://meteomartini.github.io/MID-Data/ --github-output "$1"; }
-            first="$RUNNER_TEMP/guard-first"
-            # Observe before the guard, so a finishing publication is never missed.
-            python ../tools/inflight_full.py observe > "$RUNNER_TEMP/inflight.json" || echo null > "$RUNNER_TEMP/inflight.json"
-            guard "$first"
-            # Read again after the wait; any uncertainty keeps the first decision.
-            if python ../tools/inflight_full.py await --observed "$RUNNER_TEMP/inflight.json" --guard "$first"; then
-              guard "$GITHUB_OUTPUT"
-            else
-              cat "$first" >> "$GITHUB_OUTPUT"
-            fi
+            python ../tools/full_plan.py --pages-base https://meteomartini.github.io/MID-Data/ --github-output "$GITHUB_OUTPUT"
           fi
       - name: Native ecCodes and promoted original Full calculation
         if: steps.freshness.outputs.should_run == 'true'
         working-directory: .mid
+        env:
+          # Only runs newer than the published or sealed one; empty keeps the builder's range.
+          CANDIDATE_COUNT: ${{ steps.freshness.outputs.candidate_count }}
         run: |
           python -m pip install --disable-pip-version-check -r tools/ruc/requirements-pages.txt
           python -m eccodes selfcheck

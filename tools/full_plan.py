@@ -1,7 +1,10 @@
-"""Avoid calculating a sealed Full model run again while its publication is running.
+"""Plan a Full calculation so that it can only produce a newer model run.
 
-Scheduling aid only, never admission: every missing or unverifiable fact raises
-and the caller then keeps the promoted freshness guard's original decision.
+The promoted freshness guard still decides whether a calculation is needed.
+This plan adds what the guard cannot see: an original that is sealed but still
+being published, and how many advertised runs are newer than the known one.
+Scheduling aid only, never admission: without verifiable evidence the guard's
+decision and the builder's original candidate range stay unchanged.
 """
 import argparse
 import datetime as dt
@@ -13,6 +16,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 
@@ -20,7 +24,8 @@ ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'MeteoMartini/MID-Data'
 ACTIVE = {'queued', 'in_progress', 'waiting', 'pending', 'requested'}
 RUN = re.compile(r'20\d\d-\d\d-\d\dT\d\d:00')
-POLL, LIMIT = 20, 900
+POLL, RECHECK, LIMIT = 20, 180, 1200
+CANDIDATES = 4  # original range of the promoted builder
 
 
 def instant(value):
@@ -95,13 +100,40 @@ def would_repeat(guard, observed, listing_complete):
     return dwd - sealed == dt.timedelta(hours=1) and listing_complete(guard['dwd_run']) is False
 
 
-def await_publication(get, run_id, *, sleeper=time.sleep):
-    for waited in range(0, LIMIT + 1, POLL):
-        if get(f'actions/runs/{run_id}').get('status') == 'completed':
-            return True
-        if waited < LIMIT:
+def newer_candidates(guard, known):
+    """Number of hourly runs after the known one, within the builder's own range."""
+    try:
+        hours = (model_time(guard['dwd_run']) - model_time(known)) / dt.timedelta(hours=1)
+    except (KeyError, TypeError, ValueError):
+        return CANDIDATES
+    # An equal run is the guard's deliberate safety rebuild of an old snapshot.
+    return min(CANDIDATES, int(hours)) if hours >= 1 else CANDIDATES
+
+
+def plan(read_guard, observed, publication_active, listing_complete, *, sleeper=time.sleep):
+    """Return the guard rows of the final decision plus the candidate count."""
+    waited = 0
+    while True:
+        guard = read_guard()
+        if observed and not publication_active(observed['publicationRunId']):
+            # Finished either way: only the public state read afterwards counts.
+            observed = None
+            guard = read_guard()
+        if not would_repeat(guard, observed, listing_complete):
+            break
+        if waited >= LIMIT:
+            return {**guard, 'should_run': 'false', 'candidate_count': str(CANDIDATES),
+                    'reason': f"Full {observed['run']} ist versiegelt und wird noch veröffentlicht; keine doppelte Berechnung"}
+        print(f"Full {observed['run']} is sealed; waiting for publication {observed['publicationRunId']}", flush=True)
+        for _ in range(RECHECK // POLL):
             sleeper(POLL)
-    return False
+            waited += POLL
+            if not publication_active(observed['publicationRunId']):
+                break
+    known = guard.get('published_run', '')
+    if observed and RUN.fullmatch(known) and model_time(observed['run']) > model_time(known):
+        known = observed['run']
+    return {**guard, 'candidate_count': str(newer_candidates(guard, known))}
 
 
 def gh(path):
@@ -109,28 +141,43 @@ def gh(path):
                                     f'repos/{REPOSITORY}/{path}'], timeout=30)
 
 
+def attempt(action, default):
+    """Unavailable evidence never changes the guard's decision."""
+    try:
+        return action()
+    except Exception as error:  # noqa: BLE001 - deliberately fail open, but visibly
+        print(f'Full plan evidence unavailable: {type(error).__name__}: {error}', file=sys.stderr, flush=True)
+        return default
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=('observe', 'await'))
-    parser.add_argument('--observed', type=Path)
-    parser.add_argument('--guard', type=Path)
+    parser.add_argument('--pages-base', required=True)
+    parser.add_argument('--github-output', type=Path, required=True)
     args = parser.parse_args()
     get = lambda path: json.loads(gh(path))
-    if args.mode == 'observe':
-        now = dt.datetime.now(dt.timezone.utc).isoformat()
-        print(json.dumps(observe(get, lambda item: gh(f'actions/artifacts/{item}/zip'),
-                                 os.environ['GITHUB_SHA'], int(os.environ['GITHUB_RUN_ID']), now)))
-        return 0
-    observed = json.loads(args.observed.read_text())
-    guard = dict(line.split('=', 1) for line in args.guard.read_text().splitlines() if '=' in line)
     # The caller runs inside the verified science checkout.
-    sys.path.insert(0, str(Path('tools/ruc').resolve()))
+    guard_script = Path('tools/ruc/check_ruc_schedule_guard.py').resolve()
+    sys.path.insert(0, str(guard_script.parent))
     from check_ruc_schedule_guard import bounded_eps_listing_complete
-    if not would_repeat(guard, observed, bounded_eps_listing_complete):
-        return 3
-    print(f"Full {observed['run']} is sealed; waiting for publication {observed['publicationRunId']}")
-    return 0 if await_publication(get, observed['publicationRunId']) else 3
+
+    def read_guard():
+        with tempfile.TemporaryDirectory() as folder:
+            rows = Path(folder) / 'rows'
+            subprocess.run([sys.executable, str(guard_script), '--pages-base', args.pages_base,
+                            '--github-output', str(rows)], check=True)
+            return dict(line.split('=', 1) for line in rows.read_text().splitlines())
+
+    now = dt.datetime.now(dt.timezone.utc).isoformat()
+    # Observe before the guard, so a finishing publication is never missed.
+    observed = attempt(lambda: observe(get, lambda item: gh(f'actions/artifacts/{item}/zip'),
+                                       os.environ['GITHUB_SHA'], int(os.environ['GITHUB_RUN_ID']), now), None)
+    active = lambda run_id: attempt(lambda: get(f'actions/runs/{run_id}').get('status') in ACTIVE, False)
+    result = plan(read_guard, observed, active, bounded_eps_listing_complete)
+    print(f"Full plan: should_run={result['should_run']} candidates={result['candidate_count']}", flush=True)
+    with args.github_output.open('a') as output:
+        output.writelines(f'{key}={value}\n' for key, value in result.items())
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    main()

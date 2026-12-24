@@ -59,6 +59,21 @@ export function decideRecovery(runs, nowMs, staleMinutes = 42, cooldownMinutes =
   };
 }
 
+// A producer can succeed while its publication fails; the public data then age
+// although the producer looks fresh. A later producer start supersedes the
+// failure, so each failed publication causes at most one recovery.
+export function decidePublicationRecovery(decision, producers, publications, nowMs, cooldownMinutes = 18) {
+  if (decision.reason !== 'fresh-run') return decision;
+  const newest = list => [...list].sort((a,b)=>runTimeMs(b)-runTimeMs(a))[0];
+  const publication = newest(publications), producer = newest(producers);
+  if (!publication || ACTIVE_STATUSES.has(publication.status) || !FAILED_CONCLUSIONS.has(String(publication.conclusion ?? '')))return decision;
+  if (runTimeMs(producer) > runTimeMs(publication)) return decision;
+  if (producers.some(run => run.event === 'workflow_dispatch' && nowMs-runTimeMs(run) < cooldownMinutes*60_000)) {
+    return {action: 'noop', reason: 'dispatch-cooldown', run: publication};
+  }
+  return {action: 'dispatch', reason: 'latest-publication-failed', run: publication};
+}
+
 // Authenticated GitHub REST root inventory. Same canonical profile as the
 // application-side proof verifier; no generic repository/ref allowlist.
 export async function publisherProfileFromRestTree(tree){
@@ -154,6 +169,8 @@ export async function checkAndRecover(env, nowMs = Date.now()) {
   const payload = await githubRequest(env, runsUrl);
   if (!Array.isArray(payload?.workflow_runs)) throw new Error('Invalid RUC run list');
   const root = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}`;
+  const published = await githubRequest(env, `${root}/actions/workflows/publish.yml/runs?branch=${branch}&event=workflow_dispatch&per_page=30`);
+  if (!Array.isArray(published?.workflow_runs)) throw new Error('Invalid RUC publication list');
   const current = await githubRequest(env, `${root}/branches/main`);
   const effectiveSha=current.commit?.sha;
   if (current.protected !== true || !/^[a-f0-9]{40}$/.test(effectiveSha??''))throw Error('MID-Data publisher drift; watchdog recovery held');
@@ -174,13 +191,32 @@ export async function checkAndRecover(env, nowMs = Date.now()) {
   const runs = await discardStaleUnstartedRuns(payload.workflow_runs, nowMs, cfg.staleMinutes, id=>githubRequest(env, `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/actions/runs/${id}/jobs?filter=latest&per_page=1`));
   const decisions = [];
   let dynamicApproved=false;
+  // Anonymous authority reads from Cloudflare's shared addresses regularly hit
+  // GitHub's rate limit (HTTP 403). Start the existing GitHub watchdog instead:
+  // it repeats this decision and the full authority check with its own token.
+  const delegate = Boolean(dynamicProfile) && cfg.triggerSource === 'cloudflare-watchdog';
+  let delegated = false;
   for (const lane of ['full', 'fast']) {
     const original = runs.filter(run => run.head_sha === effectiveSha
       && run.head_branch === 'main' && run.path === '.github/workflows/produce.yml'
       && run.head_repository?.full_name === 'MeteoMartini/MID-Data'
       && run.display_title === `MID native RUC ${lane}`);
-    const decision = decideRecovery(original, nowMs, cfg.staleMinutes, cfg.cooldownMinutes);
-    if (decision.action === 'dispatch') {
+    const publications = published.workflow_runs.filter(run => run.head_sha === effectiveSha
+      && run.head_branch === 'main' && run.path === '.github/workflows/publish.yml'
+      && run.head_repository?.full_name === 'MeteoMartini/MID-Data'
+      && run.display_title === `MID independent RUC data ${lane}`);
+    const decision = decidePublicationRecovery(
+      decideRecovery(original, nowMs, cfg.staleMinutes, cfg.cooldownMinutes),
+      original, publications, nowMs, cfg.cooldownMinutes);
+    if (decision.action === 'dispatch' && delegate) {
+      if (!delegated) {
+        await githubRequest(env, `${root}/actions/workflows/mid-ruc-schedule-watchdog.yml/dispatches`, {
+          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ref: cfg.ref})
+        });
+        delegated = true;
+        console.warn(`MID-Data GitHub watchdog started (${lane}: ${decision.reason})`);
+      }
+    } else if (decision.action === 'dispatch') {
       if(dynamicProfile&&!dynamicApproved){
         // Public metadata only; existing token is not broadened. No anonymous
         // fallback for writes; if GitHub denies reads, fail closed before POST.
@@ -206,7 +242,7 @@ export async function checkAndRecover(env, nowMs = Date.now()) {
       });
       console.warn(`MID-Data ${lane} recovery dispatched (${decision.reason})`);
     }
-    decisions.push({lane, ...decision, dispatched: decision.action === 'dispatch'});
+    decisions.push({lane, ...decision, dispatched: decision.action === 'dispatch' && !delegate, delegated: decision.action === 'dispatch' && delegate});
   }
   return decisions;
 }

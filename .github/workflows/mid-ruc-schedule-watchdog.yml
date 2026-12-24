@@ -2,8 +2,9 @@ name: MID-Data RUC schedule watchdog
 on:
   workflow_dispatch:
   workflow_run:
-    workflows: [MID native RUC production]
+    workflows: [MID native RUC production, MID independent RUC data]
     types: [completed]
+    branches: [main]
   schedule:
     - cron: '23,53 * * * *'
 permissions:

@@ -42,7 +42,7 @@ const run = (lane, minutes, extra = {}) => ({
   status: 'completed', conclusion: 'success', event: 'schedule', ...extra
 });
 
-async function observe(rows, {mainSha = publisherSha, protectedMain = true} = {}) {
+async function observe(rows, {mainSha = publisherSha, protectedMain = true, publications = []} = {}) {
   const calls = [];
   const original = globalThis.fetch;
   globalThis.fetch = async (url, options) => {
@@ -52,6 +52,7 @@ async function observe(rows, {mainSha = publisherSha, protectedMain = true} = {}
       return Response.json({protected: protectedMain, commit: {sha: mainSha}});
     }
     if (url.endsWith('/dispatches')) return new Response(null, {status: 204});
+    if (url.includes('/workflows/publish.yml/')) return Response.json({workflow_runs: publications});
     return Response.json({workflow_runs: rows});
   };
   try {
@@ -87,6 +88,24 @@ test('an original explicit dispatch retains the existing cooldown', async () => 
   ]);
   assert.equal(decisions[0].reason, 'dispatch-cooldown');
   assert.equal(decisions[0].dispatched, false);
+});
+
+test('a failed publication after a fresh producer is recovered once in its own lane', async () => {
+  const publication = (minutes, extra = {}) => run('full', minutes, {
+    display_title: 'MID independent RUC data full', path: '.github/workflows/publish.yml',
+    event: 'workflow_dispatch', conclusion: 'failure', ...extra});
+  // 51412986718 failed 25 minutes after its producer start; recovery took 42 minutes.
+  const producers = [run('full', 28), run('fast', 5)];
+  const lanes = async (rows, publications) => (await observe(rows, {publications})).decisions.map(d => [d.reason, d.dispatched]);
+  assert.deepEqual(await lanes(producers, [publication(3)]), [['latest-publication-failed', true], ['fresh-run', false]]);
+  for (const publications of [[publication(3, {conclusion: 'success'})], [publication(1, {status: 'in_progress', conclusion: null}), publication(3)],
+    [publication(2, {conclusion: 'success'}), publication(3)], [publication(3, {head_sha: 'b'.repeat(40)})],
+    [publication(3, {display_title: 'MID independent RUC data'})], [publication(3, {path: '.github/workflows/other.yml'})]]) {
+    assert.deepEqual(await lanes(producers, publications), [['fresh-run', false], ['fresh-run', false]]);
+  }
+  assert.deepEqual((await lanes([run('full', 2), run('fast', 5)], [publication(3)]))[0], ['fresh-run', false]);
+  assert.deepEqual((await lanes([run('full', 1, {status: 'in_progress', conclusion: null}), run('fast', 5)], [publication(3)]))[0], ['active-run', false]);
+  assert.deepEqual((await lanes([run('full', 10, {event: 'workflow_dispatch'}), run('fast', 5)], [publication(3)]))[0], ['dispatch-cooldown', false]);
 });
 
 test('publisher drift and unprotected Main stop before any dispatch', async () => {
@@ -138,7 +157,7 @@ test('dynamic recovery requires promoted immutable signer, exact owner marker an
  const next='b'.repeat(40),treeSha='c'.repeat(40),head='d'.repeat(40),stable='e'.repeat(40),signer='26b6dfea910474bbbdb5c2503617700e224a9bd8',id=1495237160;
  const tree={sha:treeSha,truncated:false,tree:[{path:'.github',mode:'040000',type:'tree',sha:'1'.repeat(40)},{path:'tools',mode:'040000',type:'tree',sha:'2'.repeat(40)}]};
  const profile=await publisherProfileFromRestTree(tree),dataRoot='https://api.github.com/repos/MeteoMartini/MID-Data';
- async function invoke({approved=true,promoted=true,foreignCheck=false}={}){
+ async function invoke({approved=true,promoted=true,foreignCheck=false,source='github-watchdog',rows=[run('fast',5,{head_sha:next})]}={}){
   const calls=[],orig=globalThis.fetch;
   globalThis.fetch=async(url,options)=>{
    calls.push({url,options});
@@ -156,12 +175,19 @@ test('dynamic recovery requires promoted immutable signer, exact owner marker an
    if(url.includes('/actions/runs/456/attempts/1/jobs'))return Response.json({total_count:1,jobs:[{id:789,name:'tests',head_sha:head,run_id:456,run_attempt:1,status:'completed',conclusion:'success',steps:[{name:'Native read-only observer qualification',conclusion:'success'}]}]});
    if(url.includes('/commits/'+head+'/check-runs?'))return Response.json({total_count:1,check_runs:[{id:789,name:'tests',head_sha:head,app:{id:foreignCheck?1:15368},status:'completed',conclusion:'success',details_url:'https://github.com/MeteoMartini/MID-Data/actions/runs/456/job/789'}]});
    if(url.endsWith('/dispatches'))return new Response(null,{status:204});
-   assert.ok(url.startsWith(dataRoot));return Response.json({workflow_runs:[run('fast',5,{head_sha:next})]});
+   assert.ok(url.startsWith(dataRoot));return Response.json({workflow_runs:rows});
   };
-  try{const decisions=await checkAndRecover({...env,GITHUB_PUBLISHER_PROFILES:JSON.stringify(['0'.repeat(64)]),GITHUB_PUBLISHER_AUTHORITY_SIGNER_SHA:signer},now);return{decisions,calls}}finally{globalThis.fetch=orig}
+  try{const decisions=await checkAndRecover({...env,GITHUB_PUBLISHER_PROFILES:JSON.stringify(['0'.repeat(64)]),GITHUB_PUBLISHER_AUTHORITY_SIGNER_SHA:signer,TRIGGER_SOURCE:source},now);return{decisions,calls}}finally{globalThis.fetch=orig}
  }
  const x=await invoke();assert.equal(x.decisions[0].dispatched,true);assert.equal(x.calls.filter(c=>c.options.method==='POST').length,1);assert.equal(JSON.parse(x.calls.find(c=>c.options.method==='POST').options.body).inputs.expected_publisher_sha,next);
  for(const options of [{approved:false},{promoted:false},{foreignCheck:true}])await assert.rejects(invoke(options),/not independently approved|not promoted/);
+ // The external Worker needs no anonymous authority read: one start for both lanes.
+ const external=await invoke({source:'cloudflare-watchdog',rows:[]}),posts=external.calls.filter(c=>c.options.method==='POST');
+ assert.deepEqual(posts.map(c=>[c.url,JSON.parse(c.options.body)]),[[dataRoot+'/actions/workflows/mid-ruc-schedule-watchdog.yml/dispatches',{ref:'main'}]]);
+ assert.ok(external.decisions.every(d=>d.delegated&&!d.dispatched));
+ assert.ok(external.calls.every(c=>c.options.headers.Authorization&&!c.url.includes('/repos/MeteoMartini/MID/')));
+ const quiet=await invoke({source:'cloudflare-watchdog',rows:[run('fast',5,{head_sha:next}),run('full',5,{head_sha:next})]});
+ assert.ok(quiet.calls.every(c=>c.options.method!=='POST'));
  assert.throws(()=>config({...env,GITHUB_PUBLISHER_AUTHORITY_SIGNER_SHA:'d'.repeat(40)}),/signer not qualified/);
 });
 
