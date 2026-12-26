@@ -110,6 +110,17 @@ def newer_candidates(guard, known):
     return min(CANDIDATES, int(hours)) if hours >= 1 else CANDIDATES
 
 
+def listed_newer(listed, known):
+    """Listed runs after the known one: the builder walks this list from the top.
+
+    DWD lists a run before its last member. Counting only up to the newest
+    complete run therefore spends the whole range on the unfinished one and
+    skips the complete run right behind it (51829567653).
+    """
+    newer = sum(model_time(run) > model_time(known) for run in listed)
+    return min(CANDIDATES, max(1, newer))
+
+
 def plan(read_guard, observed, publication_active, listing_complete, *, sleeper=time.sleep):
     """Return the guard rows of the final decision plus the candidate count."""
     waited = 0
@@ -133,7 +144,9 @@ def plan(read_guard, observed, publication_active, listing_complete, *, sleeper=
     known = guard.get('published_run', '')
     if observed and RUN.fullmatch(known) and model_time(observed['run']) > model_time(known):
         known = observed['run']
-    return {**guard, 'candidate_count': str(newer_candidates(guard, known))}
+    count = newer_candidates(guard, known)
+    # Known to the builder step only where the count excludes that run.
+    return {**guard, 'candidate_count': str(count), 'known_run': known if count < CANDIDATES else ''}
 
 
 def gh(path):
@@ -152,9 +165,19 @@ def attempt(action, default):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--pages-base', required=True)
-    parser.add_argument('--github-output', type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--pages-base')
+    mode.add_argument('--count-listed-after', metavar='RUN')
+    parser.add_argument('--github-output', type=Path)
     args = parser.parse_args()
+    if args.count_listed_after:
+        # Asked immediately before each attempt, with the builder's own discovery.
+        sys.path.insert(0, str(Path('tools/ruc').resolve()))
+        from fetch_and_build_ruc import common_runs, session
+        print(listed_newer(common_runs(session()), args.count_listed_after))
+        return
+    if args.github_output is None:
+        parser.error('--github-output is required')
     get = lambda path: json.loads(gh(path))
     # The caller runs inside the verified science checkout.
     guard_script = Path('tools/ruc/check_ruc_schedule_guard.py').resolve()

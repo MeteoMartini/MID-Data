@@ -129,6 +129,7 @@ jobs:
         env:
           # Only runs newer than the published or sealed one; empty keeps the builder's range.
           CANDIDATE_COUNT: ${{ steps.freshness.outputs.candidate_count }}
+          KNOWN_RUN: ${{ steps.freshness.outputs.known_run }}
         run: |
           python -m pip install --disable-pip-version-check -r tools/ruc/requirements-pages.txt
           python -m eccodes selfcheck

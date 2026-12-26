@@ -138,6 +138,19 @@ class InflightTest(unittest.TestCase):
         for dwd, published in (('', '2026-12-23T17:00'), ('2026-12-23T17:00', ''), ('bad', 'bad')):
             self.assertEqual(gate.newer_candidates({'dwd_run': dwd}, published), 4)
 
+    def test_unfinished_newest_run_does_not_hide_the_complete_run_behind_it(self):
+        # 51829567653: 16Z public, 17Z complete, 18Z already listed without its last members.
+        listed = [f'2026-12-25T{hour}:00' for hour in (18, 17, 16, 15, 14)]
+        self.assertEqual(gate.listed_newer(listed, '2026-12-25T16:00'), 2)
+        self.assertEqual(gate.listed_newer(listed[1:], '2026-12-25T16:00'), 1)
+        self.assertEqual(gate.listed_newer(listed, '2026-12-25T10:00'), 4)
+        self.assertEqual(gate.listed_newer(listed, '2026-12-25T18:00'), 1)
+        result, _ = self.run_plan([('true', '2026-12-25T17:00', '2026-12-25T16:00')], [False], observed=None)
+        self.assertEqual(result['known_run'], '2026-12-25T16:00')
+        # A deliberate rebuild of the known run keeps the builder's original range.
+        result, _ = self.run_plan([('true', '2026-12-25T17:00', '2026-12-25T17:00')], [False], observed=None)
+        self.assertEqual((result['candidate_count'], result['known_run']), ('4', ''))
+
     def test_unavailable_evidence_keeps_the_guard_decision_visibly(self):
         def broken():
             raise OSError('unavailable')
@@ -147,6 +160,7 @@ class InflightTest(unittest.TestCase):
         workflow = (gate.ROOT / '.github/workflows/produce.yml').read_text()
         self.assertIn('python ../tools/full_plan.py --pages-base', workflow)
         self.assertIn('CANDIDATE_COUNT: ${{ steps.freshness.outputs.candidate_count }}', workflow)
+        self.assertIn('KNOWN_RUN: ${{ steps.freshness.outputs.known_run }}', workflow)
 
     def test_builder_is_tried_twice_only_after_an_early_rejection(self):
         script = (gate.ROOT / 'tools/produce_full.sh').read_text()
@@ -163,6 +177,24 @@ class InflightTest(unittest.TestCase):
                 calls = (root / 'calls').read_text().splitlines()
                 self.assertEqual((done.returncode, len(calls)), expected)
                 self.assertTrue(all(call.endswith('--output .ruc-out --candidate-count 1') for call in calls))
+
+    def test_listed_runs_are_counted_before_every_attempt_with_a_safe_fallback(self):
+        script = (gate.ROOT / 'tools/produce_full.sh').read_text()
+        block = script[script.index('build() {'):script.index('# RUC-Wire')]
+        for name, answers, expected in (('listed later', '1 2', ['1', '2']), ('listing unavailable', 'x x', ['3', '3'])):
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                (root / 'answers').write_text('\n'.join(answers.split()) + '\n')
+                (root / 'python').write_text('''#!/bin/bash
+if [[ "$*" == *--count-listed-after* ]]; then
+  value=$(sed -n 1p answers); sed -i 1d answers; [ "$value" = x ] && exit 1; echo "$value"; exit 0
+fi
+echo "${@: -1}" >> calls; exit 1
+''')
+                (root / 'python').chmod(0o755)
+                subprocess.run(['bash', '-c', f'set -euo pipefail\nsleep() {{ :; }}\nSECONDS=0\n{block}'], cwd=root, capture_output=True,
+                               env={'PATH': f'{root}:/usr/bin:/bin', 'CANDIDATE_COUNT': '3', 'KNOWN_RUN': '2026-12-25T16:00'})
+                self.assertEqual((root / 'calls').read_text().split(), expected)
 
 if __name__ == '__main__':
     unittest.main()
