@@ -10,7 +10,15 @@ python tools/ruc/timed_command.py download-tests -- python tools/ruc/test_fetch_
 # A new run is often advertised minutes before its last ensemble member. If every
 # newer candidate is rejected within five minutes, try once more after a pause;
 # an older run is never calculated in its place.
-build() { python tools/ruc/timed_command.py --timeout 3000 core-download-decode -- python tools/ruc/fetch_and_build_ruc.py --output .ruc-out --candidate-count "${CANDIDATE_COUNT:-4}"; }
+# DWD can list a further run between planning and this step, so count again.
+build() {
+  if [ -n "${KNOWN_RUN:-}" ]; then
+    CANDIDATE_COUNT="$(python ../tools/full_plan.py --count-listed-after "$KNOWN_RUN" | tail -n 1)" || CANDIDATE_COUNT="$PLANNED_COUNT"
+    echo "Full: ${CANDIDATE_COUNT} listed run(s) after ${KNOWN_RUN}"
+  fi
+  python tools/ruc/timed_command.py --timeout 3000 core-download-decode -- python tools/ruc/fetch_and_build_ruc.py --output .ruc-out --candidate-count "${CANDIDATE_COUNT:-4}"
+}
+PLANNED_COUNT="${CANDIDATE_COUNT:-4}"
 if ! build; then
   if [ "$SECONDS" -ge 300 ]; then exit 1; fi
   echo 'Full: no complete newer DWD run yet; one further attempt in 5 minutes'

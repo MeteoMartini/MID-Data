@@ -266,7 +266,7 @@ class DataPlaneTests(unittest.TestCase):
             return Response()
         self.assertEqual(plane.read_public('latest.json',fetcher=eventually,sleeper=delays.append),b'{}')
         self.assertEqual(len(calls),3);self.assertEqual(len(delays),2)
-        for status,attempts in [(503,4),(403,1),(404,1)]:
+        for status,attempts in [(503,4),(408,4),(403,1),(404,1)]:
             calls.clear();delays.clear()
             def fail(request,**_):
                 calls.append(request.full_url)

@@ -90,7 +90,7 @@ def read_public(key, limit=MAX_JSON, *, fetcher=None, sleeper=time.sleep):
                 if missing > 0:raise http.client.IncompleteRead(data, missing)
             break
         except urllib.error.HTTPError as error:
-            if error.code not in (429,500,502,503,504) or attempt==3:raise
+            if error.code not in (408,429,500,502,503,504) or attempt==3:raise
         # urllib wraps connect failures only; drops while answering surface raw.
         except (urllib.error.URLError,TimeoutError,ConnectionError,http.client.IncompleteRead):
             if attempt==3:raise
