@@ -72,6 +72,65 @@ jobs:
           fi
           [[ "$lane" = full || "$lane" = fast ]]
           echo "lane=$lane" >> "$GITHUB_OUTPUT"
+  # ICON/IFS/GFS maps of the same Full, beside the RUC core instead of in front of it.
+  # A late or failed job never stops RUC: prepare then takes the newest valid maps.
+  maps:
+    needs: plan
+    if: needs.plan.outputs.lane == 'full'
+    runs-on: ubuntu-24.04
+    # The next Full waits for this run to end, so the maps may not outlast one RUC hour.
+    timeout-minutes: 50
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: MeteoMartini/MID
+          ref: ${{ needs.plan.outputs.science_sha }}
+          path: .mid
+          persist-credentials: false
+      - name: Verify the independently pinned original science Git tree
+        run: python3 tools/science_authority.py verify --checkout .mid
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: .mid/tools/ruc/requirements-pages.txt
+      - name: Check public Full freshness before DWD download
+        id: freshness
+        working-directory: .mid
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          if [ "$FORCE" = true ]; then
+            echo 'should_run=true' >> "$GITHUB_OUTPUT"
+          else
+            python ../tools/full_plan.py --pages-base https://meteomartini.github.io/MID-Data/ --github-output "$GITHUB_OUTPUT"
+          fi
+      - name: Promoted original map calculation
+        if: steps.freshness.outputs.should_run == 'true'
+        working-directory: .mid
+        run: |
+          python -m pip install --disable-pip-version-check -r tools/ruc/requirements-pages.txt
+          python -m eccodes selfcheck
+          python ../tools/synoptic_maps.py build --source .maps-out
+          python3 ../tools/science_authority.py verify --checkout .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.freshness.outputs.should_run == 'true'
+        with:
+          name: mid-synoptic-maps-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .mid/.maps-out/synoptic-fields
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
   prepare:
     needs: plan
     if: needs.plan.outputs.lane == 'full'

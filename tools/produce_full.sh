@@ -36,7 +36,8 @@ python -m unittest discover -s tools/ruc -p test_select_protected_d2_approval.py
 # The preparer preserves the verified index after DWD build_synoptic
 # and directly before the legacy raw-budget projection.
 # This raw staging profile is never uploaded/published as a fallback.
-python tools/ruc/timed_command.py sidecars-and-pages -- python tools/ruc/prepare_ruc_pages.py --codec-staging --source .ruc-out --output .ruc-pages
+# The maps job builds the ICON/IFS/GFS maps in parallel; late maps never hold RUC back.
+python tools/ruc/timed_command.py sidecars-and-pages -- python ../tools/synoptic_maps.py pages --codec-staging --source .ruc-out --output .ruc-pages
 # Keep the established raw decoder recovery independent of the codec.
 # Byte-project the same run's first 15 terms; rapid/extreme axes stay unchanged.
 python tools/ruc/timed_command.py legacy-rollback -- python tools/ruc/prepare_legacy_core_rollback.py .ruc-out .ruc14-reference .ruc14-rollback > .ruc-legacy-rollback-proof.json
