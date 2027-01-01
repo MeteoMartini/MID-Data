@@ -72,7 +72,7 @@ def inventory(meta):
 
 def read_public(key, limit=MAX_JSON, *, fetcher=None, sleeper=time.sleep):
     if not (key == 'latest.json' or key == 'catalog.json' or safe_key(key)
-            or re.fullmatch(r'snapshots/(?:fast-)?[a-f0-9]{64}\.json', key)
+            or re.fullmatch(r'(?:snapshots/(?:fast-)?|observed/)[a-f0-9]{64}\.json', key) or key == 'observed/latest.json'
             or re.fullmatch(r'fast/(?:paged-shadow\.json|publisher-proof\.v3\.json|pages/20\d{6}T\d{4}/(?:lookup|deterministic|rapid-5m|rapid-15m)/\d{4}(?:\.gzip)?\.bin)',key)):
         raise ValueError('unsafe remote key')
     request = urllib.request.Request(BASE+key+'?mid_data_read='+str(dt.datetime.now().timestamp()),
@@ -146,7 +146,11 @@ def verify_public(expected):
         final_root=await_public_root(expected, fetch=read_public)
     if final_root!=previous[0]:
         raise ValueError(f'public pointer changed during readback: expected={digest(previous[0])} observed={digest(final_root)}')
-    return {**fast,'snapshotSha256':expected['snapshotSha256'],'rootSha256':digest(previous[0]),'objects':len(rows),
+    observed={}
+    if 'observedSha256' in expected:
+        from observed_plane import verify_public as verify_observed
+        observed=verify_observed(expected)
+    return {**fast,**observed,'snapshotSha256':expected['snapshotSha256'],'rootSha256':digest(previous[0]),'objects':len(rows),
             'verifiedPublicBytes':sum(r['bytes'] for r in rows),'deploymentRepeated':False}
 
 
