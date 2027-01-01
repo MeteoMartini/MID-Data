@@ -179,6 +179,7 @@ class SynopticMaps(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/produce.yml').read_text()
         job = workflow[workflow.index('\n  maps:\n'):workflow.index('\n  prepare:\n')]
         self.assertIn('continue-on-error: true', job)
+        self.assertIn('timeout-minutes: 50\n', job)
         self.assertNotIn('write', job.split('steps:')[0])
         self.assertIn('needs: plan\n', workflow[workflow.index('\n  prepare:\n'):][:60])
         self.assertIn('needs: [plan, prepare]', workflow)

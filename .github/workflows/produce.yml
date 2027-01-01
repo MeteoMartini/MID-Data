@@ -78,7 +78,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.lane == 'full'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # The next Full waits for this run to end, so the maps may not outlast one RUC hour.
+    timeout-minutes: 50
     continue-on-error: true
     permissions:
       contents: read
