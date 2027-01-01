@@ -107,8 +107,11 @@ def await_public_root(expected, *, fetch, sleeper=time.sleep):
         raise ValueError('invalid staged or previous root identity')
     # Pages can briefly serve the exact pre-deployment root after GitHub reports
     # deployment success, observed for more than 90 seconds (50850466219,
-    # 51458799744). An unknown root must never count as propagation.
-    for delay in (0, 2, 4, 8, 16, *[30]*9):
+    # 51458799744). Pages serves with max-age=600, so an edge can stay on the
+    # predecessor longer than five minutes although the deployment arrived
+    # (53152224140). Wait past one cache lifetime. An unknown root must never
+    # count as propagation.
+    for delay in (0, 2, 4, 8, 16, *[30]*21):
         if delay:
             sleeper(delay)
         raw=fetch('latest.json')
