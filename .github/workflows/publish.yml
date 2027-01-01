@@ -349,6 +349,7 @@ jobs:
           fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "site=$site" >> "$GITHUB_OUTPUT"
+      - name: Resolve original independent data baseline for Fast preservation
         if: steps.plan.outputs.site == 'true'
         id: baseline
         run: |
