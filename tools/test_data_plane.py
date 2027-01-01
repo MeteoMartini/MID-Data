@@ -359,8 +359,8 @@ class DataPlaneTests(unittest.TestCase):
             plane.await_public_root(expected, fetch=stuck, sleeper=delays.append)
         self.assertIn('expected='+expected['rootSha256'], str(failure.exception))
         self.assertIn('observed='+expected['previousRootSha256'], str(failure.exception))
-        self.assertEqual(sum(delays), 300)
-        self.assertEqual(stuck.call_count, 14)
+        self.assertEqual(sum(delays), 660)  # longer than the Pages max-age of 600 s
+        self.assertEqual(stuck.call_count, 26)
 
     def test_public_root_readback_binds_full_and_fast_pointer_bytes(self):
         proof = self.stage()
@@ -410,7 +410,7 @@ class DataPlaneTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'unexpected public deployment root'):
             run([exact,old,b'third root'])
         with self.assertRaisesRegex(ValueError,'did not become visible'):
-            run([exact,*[old]*15])
+            run([exact,*[old]*27])
 
     def test_readonly_public_recovery_verifies_all_bytes_and_rejects_tampering(self):
         proof=self.stage();site=self.root/'site'
