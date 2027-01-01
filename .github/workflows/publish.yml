@@ -330,8 +330,27 @@ jobs:
           cp fast-native/ruc/fast/latest.json ../fast-native-manifest.json
           cp fast-candidate/fast-candidate.json ../fast-source-grib-manifest.json
           python3 tools/ruc/ruc_fast_pages_chunker.py --shadow fast-native --output ../fast-package --gzip > ../fast-chunk-proof.json
+      - name: Newer measured precipitation, independent of the model runs
+        if: inputs.lane == 'fast' && inputs.rollback_run_id == ''
+        id: observed
+        run: python3 tools/observed_plane.py --science .science --output observed-candidate.json
+      - name: Decide the publication content
+        id: plan
+        env:
+          DATA_LANE: ${{ inputs.lane || 'full' }}
+          ROLLBACK_RUN_ID: ${{ inputs.rollback_run_id }}
+          FAST_CANDIDATE: ${{ steps.fast_science.outputs.candidate }}
+          OBSERVED_CANDIDATE: ${{ steps.observed.outputs.candidate }}
+        run: |
+          set -euo pipefail
+          mode="$DATA_LANE"; site=true
+          if [ "$DATA_LANE" = fast ] && [ -z "$ROLLBACK_RUN_ID" ] && [ "$FAST_CANDIDATE" != true ]; then
+            if [ "$OBSERVED_CANDIDATE" = true ]; then mode=observed; else site=false; fi
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "site=$site" >> "$GITHUB_OUTPUT"
       - name: Resolve original independent data baseline for Fast preservation
-        if: inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true'
+        if: steps.plan.outputs.site == 'true'
         id: baseline
         run: |
           python3 tools/independent_pages_base.py > data-baseline.json
@@ -341,7 +360,7 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write(f"artifact_id={p['artifact_id']}\nrun_id={p['run_id']}\n")
           PYCODE
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true'
+        if: steps.plan.outputs.site == 'true'
         with:
           artifact-ids: ${{ steps.baseline.outputs.artifact_id }}
           run-id: ${{ steps.baseline.outputs.run_id }}
@@ -371,14 +390,14 @@ jobs:
           merge-multiple: true
           path: rollback-baseline
       - name: Stage immutable snapshots and legacy-compatible atomic pointer
-        if: inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true'
+        if: steps.plan.outputs.site == 'true'
         env:
           ROLLBACK_EXPECTED: ${{ inputs.rollback_expected }}
           ROLLBACK_RUN_ID: ${{ inputs.rollback_run_id }}
           ROLLBACK_FAST_EXPECTED: ${{ inputs.rollback_fast_expected }}
           MID_DECODER_SHA: ${{ steps.stable.outputs.sha }}
           EXPECTED_PUBLISHER_SHA: ${{ inputs.expected_publisher_sha }}
-          DATA_LANE: ${{ inputs.lane || 'full' }}
+          DATA_LANE: ${{ steps.plan.outputs.mode }}
         run: python3 tools/assemble_site.py --lane "$DATA_LANE"
       - name: Independently verify original rollback issuer before current re-admission
         if: inputs.lane == 'fast' && inputs.rollback_run_id != ''
@@ -401,19 +420,19 @@ jobs:
           PYCODE
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         id: pages_artifact
-        if: inputs.publish && (inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true')
+        if: inputs.publish && steps.plan.outputs.site == 'true'
         with:
           path: site
           name: mid-data-pages-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 2
       - name: Await exact uploaded Pages artifact in the deploy backend
-        if: inputs.publish && (inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true')
+        if: inputs.publish && steps.plan.outputs.site == 'true'
         timeout-minutes: 2
         uses: ./.github/actions/pages-artifact-readiness
         with:
           artifact-id: ${{ steps.pages_artifact.outputs.artifact_id }}
       - name: Fence data publication against promoted decoder changes
-        if: inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true'
+        if: steps.plan.outputs.site == 'true'
         env:
           EXPECTED_STABLE: ${{ steps.stable.outputs.sha }}
           MID_NATIVE_SCIENCE_REQUIRED: ${{ inputs.lane == 'fast' || inputs.producer_repository == 'MeteoMartini/MID-Data' }}
@@ -428,7 +447,7 @@ jobs:
           # Main may be publishing a newer app. We do not write its site or refs.
           test "$(gh api repos/MeteoMartini/MID-Data/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true'
+        if: steps.plan.outputs.site == 'true'
         with:
           name: mid-data-qualification-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -446,6 +465,7 @@ jobs:
             fast-selection.json
             fast-selection.stdout.log
             rollback-selection.json
+            observed-candidate.json
             .authority-receipt/publisher-authority.json
           if-no-files-found: error
           retention-days: 7
@@ -460,12 +480,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-        if: inputs.publish && (inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true')
+        if: inputs.publish && steps.plan.outputs.site == 'true'
         id: deploy
         with:
           artifact_name: mid-data-pages-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Public pointer, immutable manifest and original byte readback
-        if: inputs.publish && (inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true')
+        if: inputs.publish && steps.plan.outputs.site == 'true'
         run: |
           python3 - <<'PY'
           import sys,json
@@ -475,17 +495,17 @@ jobs:
           PY
       - name: Prepare existing pinned Chromium and WebKit runtimes
         id: browser_runtime
-        if: inputs.publish && (inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true')
+        if: inputs.publish && steps.plan.outputs.site == 'true'
         timeout-minutes: 10
         run: node tools/browser_image_runtime.mjs prepare
       - name: Shipped catalog reader, public CORS and old-client original bytes in real browsers
-        if: inputs.publish && (inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true')
+        if: inputs.publish && steps.plan.outputs.site == 'true'
         timeout-minutes: 5
         env:
           MID_DATA_BROWSER_RUNTIME_DIR: ${{ steps.browser_runtime.outputs.runtime_dir }}
         run: node tools/browser_image_runtime.mjs verify
       - name: Preserve original browser admission separately from deployment authority
-        if: always() && inputs.publish && (inputs.lane != 'fast' || inputs.rollback_run_id != '' || steps.fast_science.outputs.candidate == 'true')
+        if: always() && inputs.publish && steps.plan.outputs.site == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mid-data-browser-${{ github.run_id }}-${{ github.run_attempt }}

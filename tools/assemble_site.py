@@ -10,6 +10,7 @@ import re
 import tarfile
 import time
 from data_plane import LIMIT,archive_available,digest,inventory,packed,previous_pointer,read_public,stage
+import observed_plane
 from fast_plane import verify_fast_bytes,fast_objects,rollback_identity,fast_reference
 
 
@@ -57,7 +58,12 @@ def baseline(archive_dir,target):
 
 def assemble(lane):
     old=baseline('data-baseline','baseline-site')
-    if lane=='fast':
+    if lane=='observed':
+        shutil.copytree('baseline-site','site')
+        facts=observed_plane.stage('site','observed-candidate.json')
+        if not facts:raise ValueError('no newer measurement to publish')
+        publication={'snapshotSha256':digest(old[1]),'run':old[2]['run'],'appBuild':False,'recalculated':False,**facts}
+    elif lane=='fast':
         sys.path.insert(0,str(Path('.mid/tools/ruc').resolve()))
         from ruc_fast_pages_preserve import validate_native_reader_contract
         from ruc_fast_pages_overlay import run_date
@@ -91,6 +97,7 @@ def assemble(lane):
         Path('fast-admission.json').write_bytes(packed(proof))
         for f in ['producer.json','admission.json','js-admission.json','artifact.json']:Path(f).write_bytes(packed({'schema':'mid.independent-fast-stage.v1','originalDecoderSha':old_decoder if rollback else os.environ['MID_DECODER_SHA'],'run':meta['run'],'signingPending':True}))
         publication={'snapshotSha256':digest(old[1]),'run':old[2]['run'],'appBuild':False,'recalculated':not bool(rollback),'rollbackOriginalRunId':rollback or None}
+        if not rollback:publication.update(observed_plane.stage('site','observed-candidate.json') or {})
     else:
         publication=stage('snapshot','site',previous=old,archive=json.loads(Path('archive.json').read_bytes()),archive_check=archive_available,rollback_expected=os.environ.get('ROLLBACK_EXPECTED') or None)
         ref=json.loads(old[0]).get('fastSnapshot')
@@ -100,6 +107,7 @@ def assemble(lane):
             shutil.copyfile(Path('baseline-site')/ref['key'],Path('site')/ref['key'])
             pointer=json.loads(Path('site/latest.json').read_bytes());pointer['fastSnapshot']=ref
             Path('site/latest.json').write_bytes(packed(pointer))
+    if lane=='full':observed_plane.carry('baseline-site','site')
     size=sum(p.stat().st_size for p in Path('site').rglob('*') if p.is_file())
     if size>=LIMIT:raise ValueError('independent full/Fast site budget')
     if read_public('latest.json')!=old[0]:raise ValueError('data root changed before commit')
@@ -109,4 +117,4 @@ def assemble(lane):
     Path('publication.json').write_bytes(packed(publication))
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('--lane',choices=['full','fast'],required=True);assemble(parser.parse_args().lane)
+    parser=argparse.ArgumentParser();parser.add_argument('--lane',choices=['full','fast','observed'],required=True);assemble(parser.parse_args().lane)
