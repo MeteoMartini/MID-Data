@@ -77,6 +77,17 @@ class DecoderFenceTest(unittest.TestCase):
             with self.subTest(source=source), self.assertRaises(ValueError):
                 fence.equivalent(self.old, self.new, fingerprint)
 
+    def test_comment_wording_is_not_an_import(self):
+        # MID 2027.1.2.1: 'rest from "snapshot" parses only if ...' was read as a package (run 53265236121).
+        for root in (self.old, self.new):
+            (root / 'worker-src/00.js').write_text('// the rest from "snapshot" parses only if ...\n  // require("ghost")\n')
+        self.change('node_modules/es-toolkit', version='1.53.2')
+        self.assertTrue(fence.equivalent(self.old, self.new, fingerprint)['unrelatedLockfileChange'])
+
+    def test_import_after_a_url_on_the_same_line_is_still_found(self):
+        (self.new / 'worker-src/00.js').write_text("const u='https://x.test'; const m=require('ghost');\n")
+        self.assertIn('ghost', fence.imported_packages(self.new))
+
 
 if __name__ == '__main__':
     unittest.main()
