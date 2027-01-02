@@ -11,6 +11,9 @@ CHANGED = 'promoted decoder contract changed; retain public data and requalify'
 SOURCES = ('tools/ruc/*.mjs', 'worker-src/*.js', 'src/ruc*.ts', 'src/forecastFusion.ts')
 IMPORT = re.compile(r'''(?<![\w$.'"])(?:from|import|require)\s*\(?\s*(['"])([^'"\n]+)\1''')
 
+# Whole comment lines only: '//' inside a string (URL) must never hide a following import.
+COMMENT_LINE = re.compile(r'(?m)^[ \t]*//.*$')
+
 
 def current():
     p=json.loads(subprocess.check_output(['gh','api','--hostname','github.com','repos/MeteoMartini/MID/git/ref/heads/mid-stable'],timeout=30))
@@ -31,7 +34,7 @@ def imported_packages(root):
         seen.add(path)
         if path.suffix == '.json':
             continue
-        for _, name in IMPORT.findall(path.read_text()):
+        for _, name in IMPORT.findall(COMMENT_LINE.sub('', path.read_text())):
             if name.startswith('.'):
                 base = str((path.parent / name.split('?')[0]).resolve())
                 found = [Path(base + end) for end in ('', '.ts', '.tsx', '.mjs', '.js') if Path(base + end).is_file()]
